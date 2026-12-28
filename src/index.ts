@@ -584,7 +584,24 @@ function resolvedRecipeRegistry(fl2vLoraFile: string) {
 function providerSource(baseUrl: string, fl2vLoraFile: string) {
   if (!providerTemplate.includes("__TELA_BASE_URL__")) throw new Error("内置的 Tela 供应商模板缺少服务地址占位符。");
   if (!providerTemplate.includes("__RECIPE_REGISTRY__")) throw new Error("内置的 Tela 供应商模板缺少配方注册表占位符。");
-  return providerTemplate.replaceAll("__TELA_BASE_URL__", () => baseUrl).replace("__RECIPE_REGISTRY__", () => JSON.stringify(resolvedRecipeRegistry(fl2vLoraFile)));
+  if (!providerTemplate.includes("__PROVIDER_MODELS__")) throw new Error("内置的 Tela 供应商模板缺少模型列表占位符。");
+  // Toonflow 会静态检查供应商的 models：必须是直接写出的 JSON 字面量，不能是运行时计算出的数组。
+  const models = verifiedRecipes.map(recipe => ({
+    id: recipe.modelId,
+    label: recipe.label,
+    type: "video",
+    mode: recipe.modes,
+    audio: recipe.audio === "generate",
+    durationResolutionMap: [{
+      duration: recipe.durations,
+      resolution: recipe.resolutions,
+      ratio: recipe.ratios,
+    }],
+  }));
+  return providerTemplate
+    .replaceAll("__TELA_BASE_URL__", () => baseUrl)
+    .replace("__RECIPE_REGISTRY__", () => JSON.stringify(resolvedRecipeRegistry(fl2vLoraFile)))
+    .replace("__PROVIDER_MODELS__", () => JSON.stringify(models));
 }
 
 function bridgeSource(fl2vLoraFile: string) {
