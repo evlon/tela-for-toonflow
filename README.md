@@ -69,6 +69,7 @@ English overview: **Tela for Toonflow** is a community tool plugin plus canvas n
 | `build/telaForToonflow.tool.js` | 可安装的工具插件产物 |
 | `telaModelCenter/` | 独立的画布节点插件，含 Vue 源码、元数据和产物 |
 | `docs/verification.md` | 本机实测、视觉验收、边界和未测范围 |
+| `docs/toonflow-native-studio-adr.md` | Tela Studio 作为 Toonflow 原生成片节点的方向、MVP 边界与验收 |
 | `LICENSE` | 本仓库原创代码的 MIT 许可证 |
 
 ## 安装与使用
