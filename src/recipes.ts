@@ -13,7 +13,9 @@ export type TelaVideoMode =
   | "text"
   | "endFrameOptional"
   | "startFrameOptional"
-  | "imageReference:16";
+  | "imageReference:16"
+  | "videoReference:1"
+  | "audioReference:1";
 
 export type TelaRecipe = {
   schemaVersion: 1;
@@ -37,6 +39,8 @@ export type TelaRecipe = {
   resolutions: string[];
   ratios: string[];
   maxReferenceImages?: number;
+  maxReferenceVideos?: number;
+  maxReferenceAudios?: number;
   referenceSize?: string;
 };
 
@@ -75,10 +79,13 @@ export const TELA_RECIPES: readonly TelaRecipe[] = [
     id: "ref2va-pika6",
     modelId: "h3Ref2vaPika6",
     label: "MiniMax H3 Ref2VA Pika6（参考主体 · 原生音频）",
-    description: "Ref2VA INT8 + Pika flex LoRA；LCM 6 步，接受 1–16 张参考图片。",
+    description: "Ref2VA INT8 + Pika flex LoRA；LCM 6 步，接受参考图片，以及 1 个参考视频或 1 段参考音频。有参考视频且没有独立音频时保留视频原声。",
     verification: "verified",
     reference: true,
-    modes: [["imageReference:16"]],
+    modes: [
+      ["imageReference:16"],
+      ["imageReference:16", "videoReference:1", "audioReference:1"],
+    ],
     checkpoint: "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
     loras: [{
       file: "pika_h3_flex_ref2va_v1_bf16.safetensors",
@@ -95,6 +102,8 @@ export const TELA_RECIPES: readonly TelaRecipe[] = [
     resolutions,
     ratios,
     maxReferenceImages: 16,
+    maxReferenceVideos: 1,
+    maxReferenceAudios: 1,
     referenceSize: "0.92mp",
   },
   {
@@ -152,6 +161,15 @@ export function validateRecipeRegistry(recipes: readonly TelaRecipe[]) {
     }
     if (recipe.reference && (!recipe.maxReferenceImages || !recipe.referenceSize)) {
       throw new Error(`参考模式配方 ${recipe.id} 必须声明最大参考数与参考尺寸。`);
+    }
+    for (const [label, value] of [
+      ["参考图片数", recipe.maxReferenceImages],
+      ["参考视频数", recipe.maxReferenceVideos],
+      ["参考音频数", recipe.maxReferenceAudios],
+    ] as const) {
+      if (value !== undefined && (!Number.isInteger(value) || value < 1)) {
+        throw new Error(`配方 ${recipe.id} 的${label}必须为正整数。`);
+      }
     }
   }
 }

@@ -1055,7 +1055,7 @@ function makeTools(config: ToolConfig, cwd: string) {
 
     toolDef("telaInstall", "安装/更新 Tela 供应商", "把内置的 Toonflow 媒体供应商（标签「本地 Tela · MiniMax H3（Turbo8 / Ref2VA / V3）」，模型 Turbo8、Ref2VA Pika6 与独立可选的 Singularity V3）校验后安装到 Toonflow。必需模型包括 FL2VA、Ref2VA Pika6 底座与 Pika LoRA 等；可选底座 Singularity V3 未下载时不阻塞旧模型安装。已安装时仅在源码变化时用 revision 安全更新；不会修改原有 ComfyUI 供应商。无需也不代表服务已启动。", empty, async () => installProvider(config, cwd)),
 
-    toolDef("telaStart", "启动 Tela 服务", "启动本插件自带的本地兼容服务桥，仅监听 127.0.0.1 的配置端口，默认 18765。Tela v0.6.1 的 HTTP serve 在参考图请求上有内部锁错误，因此服务桥把每个视频任务交给官方 Tela CLI render 串行执行，不修改 Tela 安装。生成请求的 model 可在 FL2VA、Ref2VA Pika6 与独立可选的 Ref2VA Singularity V3 间切换；每个模型按配方设置 LoRA、采样器与时间步。V3 缺文件时只拒绝该请求，不影响旧模型启动；每个任务按需加载模型，首个任务可能多等数十秒。服务在工具调用结束后继续运行；已在运行时直接返回现有状态。", empty, async () => startTela(config, cwd)),
+    toolDef("telaStart", "启动 Tela 服务", "启动本插件自带的本地兼容服务桥，仅监听 127.0.0.1 的配置端口，默认 18765。Tela v0.6.1 的 HTTP serve 在参考图请求上有内部锁错误，因此服务桥把每个视频任务交给官方 Tela CLI render 串行执行，不修改 Tela 安装。生成请求的 model 可在 FL2VA、Ref2VA Pika6 与独立可选的 Ref2VA Singularity V3 间切换；每个模型按配方设置 LoRA、采样器与时间步。V3 缺文件时只拒绝该请求，不影响旧模型启动；每个任务按需加载模型，首个任务可能多等数十秒。Ref2VA Pika6 可在参考图片之外接受 1 个 MP4 参考视频和/或 1 段参考音频（协议 v2）；只提供参考视频时保留原声，提供独立音频时生成新音轨。V3 仍只接受参考图片。服务在工具调用结束后继续运行；已在运行时直接返回现有状态。", empty, async () => startTela(config, cwd)),
 
     toolDef("telaStop", "停止本插件启动的 Tela 服务", "只停止由本插件通过 telaStart 启动并记录在 ~/.telaForToonflow/server.json 里的本地服务桥及其当前 Tela CLI 任务；不会结束其他程序或其他 Tela 实例。停止服务不会卸载 Toonflow 里的 Tela 供应商。", empty, async () => stopTela()),
 

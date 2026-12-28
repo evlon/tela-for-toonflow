@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0-dev.6 — 2026-12-28
+
+- Typed bridge protocol v2 accepts reference video and separate audio inputs for Ref2VA Pika6: up to one MP4 (64 MB) and one audio file (32 MB) per task, with signature checks and clear validation failures. Reference video alone keeps its original audio (`--audio forced`); an independent audio reference generates a new soundtrack (`--audio generate`). Singularity V3 remains image-only.
+- Add a Toonflow video reference picker for Pika6 and preserve the image, video and audio roles in the task manifest. Existing nodes remain image-reference nodes by default; no existing provider or canvas node is modified during install.
+- Exercise both new input paths from real Toonflow video nodes through the bridge and Tela CLI: a two-image plus reference-video clip and a two-image plus separate-audio clip. Both produced playable 864×480 videos with audio. See the verification record and input-contract notes for evidence, visual observations and limits.
+- Record real durations, peak whole-GPU memory and per-input SHA-256 in the task manifest. Timings are single-sample observations on an RTX 5060 Ti 16GB, not performance guarantees. Only the two input combinations above were rendered; simultaneous video plus independent audio and non-MP4 video remain unverified.
+
 ## 1.5.0-dev.5 — 2026-12-28
 
 - Add the `ref2va-singularity-v3` recipe and provider model `h3Ref2vaSingularityV3` as an independently optional INT8 Ref2VA base. It uses Euler at 25 steps, CFG 1.0 and shift 6/3, with no LoRA parameters and Tela's default timesteps.

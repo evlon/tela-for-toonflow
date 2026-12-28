@@ -13,16 +13,18 @@ if (!RECIPE_REGISTRY_DATA || RECIPE_REGISTRY_DATA.schemaVersion !== 1 || !Array.
   process.exit(2);
 }
 const RECIPES = new Map(RECIPE_REGISTRY_DATA.recipes.map(recipe => [recipe.id, recipe]));
-const BRIDGE_VERSION = "0.8.0";
-const PROTOCOL_VERSION = 1;
+const BRIDGE_VERSION = "0.9.0";
+const PROTOCOL_VERSION = 2;
 const FPS = 24;
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 64 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 32 * 1024 * 1024;
 const VRAM_SAMPLE_INTERVAL_MS = 2000;
 const DIMENSIONS = {
   "480p": { "16:9": [864, 480], "9:16": [480, 864], "1:1": [480, 480], "4:3": [640, 480], "3:4": [480, 640] },
   "768p": { "16:9": [1376, 768], "9:16": [768, 1376], "1:1": [768, 768], "4:3": [1024, 768], "3:4": [768, 1024] },
 };
-const TASK_KEYS = new Set(["protocolVersion", "recipeId", "prompt", "seed", "durationSeconds", "resolution", "aspectRatio", "generateAudio", "firstFrame", "lastFrame", "references"]);
+const TASK_KEYS = new Set(["protocolVersion", "recipeId", "prompt", "seed", "durationSeconds", "resolution", "aspectRatio", "generateAudio", "firstFrame", "lastFrame", "references", "referenceVideos", "referenceAudios"]);
 
 const flags = {};
 for (let i = 2; i < process.argv.length; i += 2) flags[process.argv[i].replace(/^--/, "")] = process.argv[i + 1];
@@ -86,13 +88,46 @@ function decodeImage(value, label) {
   const ext = observed === "image/png" ? ".png" : observed === "image/jpeg" ? ".jpg" : ".webp";
   return { bytes, mime: observed, ext };
 }
+function decodeVideo(value, label) {
+  if (typeof value !== "string") throw taskError(`${label} 必须是视频 data URI`);
+  const match = /^data:(video\/mp4);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+  if (!match) throw taskError(`${label} 必须是 MP4 的 base64 视频 data URI`);
+  if (match[2].length % 4 !== 0) throw taskError(`${label} 的 base64 编码长度无效`);
+  const bytes = Buffer.from(match[2], "base64");
+  if (!bytes.length) throw taskError(`${label} 视频内容为空`);
+  if (bytes.length > MAX_VIDEO_BYTES) throw taskError(`${label} 视频超过 64MB`);
+  if (bytes.length < 12 || bytes.subarray(4, 8).toString("ascii") !== "ftyp") throw taskError(`${label} 不是受支持的 MP4 视频`);
+  return { bytes, mime: match[1], ext: ".mp4" };
+}
+function detectAudioMime(bytes) {
+  if (bytes.length >= 12 && bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WAVE") return "audio/wav";
+  if (bytes.length >= 4 && bytes.subarray(0, 4).toString("ascii") === "fLaC") return "audio/flac";
+  if (bytes.length >= 4 && bytes.subarray(0, 4).toString("ascii") === "OggS") return "audio/ogg";
+  if (bytes.length >= 3 && bytes.subarray(0, 3).toString("ascii") === "ID3") return "audio/mpeg";
+  if (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0 && (bytes[1] & 0x06) !== 0) return "audio/mpeg";
+  if (bytes.length >= 12 && bytes.subarray(4, 8).toString("ascii") === "ftyp") return "audio/mp4";
+  return null;
+}
+function decodeAudio(value, label) {
+  if (typeof value !== "string") throw taskError(`${label} 必须是音频 data URI`);
+  const match = /^data:(audio\/(?:wav|mpeg|flac|ogg|mp4));base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+  if (!match) throw taskError(`${label} 必须是 WAV、MP3、FLAC、OGG 或 M4A 的 base64 音频 data URI`);
+  if (match[2].length % 4 !== 0) throw taskError(`${label} 的 base64 编码长度无效`);
+  const bytes = Buffer.from(match[2], "base64");
+  if (!bytes.length) throw taskError(`${label} 音频内容为空`);
+  if (bytes.length > MAX_AUDIO_BYTES) throw taskError(`${label} 音频超过 32MB`);
+  const observed = detectAudioMime(bytes);
+  if (!observed || observed !== match[1]) throw taskError(`${label} 的声明类型与实际音频格式不一致`);
+  const ext = observed === "audio/wav" ? ".wav" : observed === "audio/mpeg" ? ".mp3" : observed === "audio/flac" ? ".flac" : observed === "audio/ogg" ? ".ogg" : ".m4a";
+  return { bytes, mime: observed, ext };
+}
 function alignedFrameCount(durationSeconds) {
   const rawFrames = Math.ceil(durationSeconds * FPS);
   const k = Math.max(0, Math.ceil((rawFrames - 5) / 17));
   return 17 * k + 5;
 }
 
-// Protocol v1 accepts only declared keys and only combinations the selected recipe allows.
+// Protocol v2 transports typed images, video and audio only when the selected recipe allows them.
 function validateTaskRequest(request) {
   if (!request || typeof request !== "object" || Array.isArray(request)) throw taskError("任务请求必须是 JSON 对象");
   const unknown = Object.keys(request).filter(key => !TASK_KEYS.has(key));
@@ -109,18 +144,61 @@ function validateTaskRequest(request) {
   const hasFirst = Object.prototype.hasOwnProperty.call(request, "firstFrame");
   const hasLast = Object.prototype.hasOwnProperty.call(request, "lastFrame");
   const hasRefs = Object.prototype.hasOwnProperty.call(request, "references");
+  const hasVideos = Object.prototype.hasOwnProperty.call(request, "referenceVideos");
+  const hasAudios = Object.prototype.hasOwnProperty.call(request, "referenceAudios");
   if (recipe.reference) {
     if (hasFirst || hasLast) throw taskError(`配方 ${recipe.id} 不接受首帧或尾帧`);
-    if (!hasRefs || !Array.isArray(request.references) || !request.references.length) throw taskError(`配方 ${recipe.id} 至少需要 1 张参考图片`);
-    if (request.references.length > recipe.maxReferenceImages) throw taskError(`配方 ${recipe.id} 最多接受 ${recipe.maxReferenceImages} 张参考图片`);
-    for (const [index, reference] of request.references.entries()) {
+    const images = hasRefs ? request.references : [];
+    const videos = hasVideos ? request.referenceVideos : [];
+    const audios = hasAudios ? request.referenceAudios : [];
+    if (!Array.isArray(images)) throw taskError("references 必须是参考图片数组");
+    if (!Array.isArray(videos)) throw taskError("referenceVideos 必须是参考视频数组");
+    if (!Array.isArray(audios)) throw taskError("referenceAudios 必须是参考音频数组");
+    if (!images.length && !videos.length && !audios.length) throw taskError(`配方 ${recipe.id} 至少需要 1 个参考素材：图片、视频或音频`);
+    if (images.length > recipe.maxReferenceImages) throw taskError(`配方 ${recipe.id} 最多接受 ${recipe.maxReferenceImages} 张参考图片`);
+    if (videos.length > (recipe.maxReferenceVideos || 0)) {
+      throw taskError(recipe.maxReferenceVideos ? `配方 ${recipe.id} 最多接受 ${recipe.maxReferenceVideos} 个参考视频` : `配方 ${recipe.id} 不接受参考视频`);
+    }
+    if (audios.length > (recipe.maxReferenceAudios || 0)) {
+      throw taskError(recipe.maxReferenceAudios ? `配方 ${recipe.id} 最多接受 ${recipe.maxReferenceAudios} 段参考音频` : `配方 ${recipe.id} 不接受参考音频`);
+    }
+    for (const [index, reference] of images.entries()) {
       if (!reference || typeof reference !== "object" || Array.isArray(reference)) throw taskError(`参考图片 ${index + 1} 内容无效`);
       const extra = Object.keys(reference).filter(key => key !== "data");
       if (extra.length) throw taskError(`参考图片 ${index + 1} 包含未声明字段：${extra.join("、")}`);
       decodeImage(reference.data, `参考图片 ${index + 1}`);
     }
+    for (const [index, reference] of videos.entries()) {
+      if (!reference || typeof reference !== "object" || Array.isArray(reference)) throw taskError(`参考视频 ${index + 1} 内容无效`);
+      const extra = Object.keys(reference).filter(key => key !== "data");
+      if (extra.length) throw taskError(`参考视频 ${index + 1} 包含未声明字段：${extra.join("、")}`);
+      decodeVideo(reference.data, `参考视频 ${index + 1}`);
+    }
+    for (const [index, reference] of audios.entries()) {
+      if (!reference || typeof reference !== "object" || Array.isArray(reference)) throw taskError(`参考音频 ${index + 1} 内容无效`);
+      const extra = Object.keys(reference).filter(key => key !== "data");
+      if (extra.length) throw taskError(`参考音频 ${index + 1} 包含未声明字段：${extra.join("、")}`);
+      decodeAudio(reference.data, `参考音频 ${index + 1}`);
+    }
+    return {
+      recipe,
+      prompt: request.prompt,
+      seed: request.seed,
+      durationSeconds: request.durationSeconds,
+      resolution: request.resolution,
+      aspectRatio: request.aspectRatio,
+      generateAudio: true,
+      audioMode: videos.length && !audios.length ? "forced" : "generate",
+      firstFrame: undefined,
+      lastFrame: undefined,
+      references: images.map(item => item.data),
+      referenceVideos: videos.map(item => item.data),
+      referenceAudios: audios.map(item => item.data),
+    };
   } else {
     if (hasRefs) throw taskError(`配方 ${recipe.id} 不接受参考图片`);
+    if (hasVideos) throw taskError(`配方 ${recipe.id} 不接受参考视频`);
+    if (hasAudios) throw taskError(`配方 ${recipe.id} 不接受参考音频`);
     if (hasFirst) decodeImage(request.firstFrame, "首帧");
     if (hasLast) decodeImage(request.lastFrame, "尾帧");
   }
@@ -134,7 +212,10 @@ function validateTaskRequest(request) {
     generateAudio: true,
     firstFrame: hasFirst ? request.firstFrame : undefined,
     lastFrame: hasLast ? request.lastFrame : undefined,
-    references: recipe.reference ? request.references.map(item => item.data) : [],
+    audioMode: "generate",
+    references: [],
+    referenceVideos: [],
+    referenceAudios: [],
   };
 }
 function resolveTask(validated) {
@@ -150,14 +231,16 @@ function resolveTask(validated) {
     quant: { dit: "int8", text: textQuant, videoDecoder: "int8" }, spark, vramBudget: "auto", preview: "off",
     loras: recipe.loras.map(lora => ({ file: lora.file, strength: lora.strength, apply: lora.apply })),
     sampler: recipe.sampler, steps: recipe.steps, cfg: recipe.cfg, shift: recipe.shift, knots: recipe.knots,
-    audio: recipe.audio, referenceSize: recipe.referenceSize ?? null,
+    audio: validated.audioMode, referenceSize: recipe.referenceSize ?? null,
   };
 }
 function decodeInputs(validated) {
   const inputs = [];
   if (validated.firstFrame !== undefined) inputs.push({ role: "firstFrame", index: 1, ...decodeImage(validated.firstFrame, "首帧") });
   if (validated.lastFrame !== undefined) inputs.push({ role: "lastFrame", index: 1, ...decodeImage(validated.lastFrame, "尾帧") });
-  for (let index = 0; index < (validated.references || []).length; index += 1) inputs.push({ role: "reference", index: index + 1, ...decodeImage(validated.references[index], `参考图片 ${index + 1}`) });
+  for (let index = 0; index < (validated.references || []).length; index += 1) inputs.push({ role: "reference", mediaType: "image", index: index + 1, ...decodeImage(validated.references[index], `参考图片 ${index + 1}`) });
+  for (let index = 0; index < (validated.referenceVideos || []).length; index += 1) inputs.push({ role: "reference", mediaType: "video", index: index + 1, ...decodeVideo(validated.referenceVideos[index], `参考视频 ${index + 1}`) });
+  for (let index = 0; index < (validated.referenceAudios || []).length; index += 1) inputs.push({ role: "reference", mediaType: "audio", index: index + 1, ...decodeAudio(validated.referenceAudios[index], `参考音频 ${index + 1}`) });
   return inputs;
 }
 
@@ -286,11 +369,11 @@ function createJob(validated) {
   const firstFrames = [];
   const lastFrames = [];
   for (const input of decoded) {
-    const name = input.role === "reference" ? `ref-${input.index}${input.ext}` : `${input.role === "firstFrame" ? "first" : "last"}-${input.index}${input.ext}`;
+    const name = input.role === "reference" ? `ref-${input.mediaType === "image" ? "" : input.mediaType + "-"}${input.index}${input.ext}` : `${input.role === "firstFrame" ? "first" : "last"}-${input.index}${input.ext}`;
     const file = path.join(dir, name);
     fs.writeFileSync(file, input.bytes);
-    inputs.push({ role: input.role, index: input.index, file: name, mime: input.mime, bytes: input.bytes.length, sha256: sha256(input.bytes) });
-    if (input.role === "reference") refs.push({ file, size: validated.recipe.referenceSize || "" });
+    inputs.push({ role: input.role, ...(input.mediaType ? { mediaType: input.mediaType } : {}), index: input.index, file: name, mime: input.mime, bytes: input.bytes.length, sha256: sha256(input.bytes) });
+    if (input.role === "reference") refs.push({ file, mediaType: input.mediaType, size: input.mediaType === "image" ? validated.recipe.referenceSize || "" : "" });
     else if (input.role === "firstFrame") firstFrames.push(file);
     else lastFrames.push(file);
   }
@@ -308,7 +391,7 @@ function createJob(validated) {
     manifestVersion: 1, jobId: id, protocolVersion: PROTOCOL_VERSION, status: "queued", createdAt: iso(createdAt), updatedAt: iso(createdAt),
     bridge: { name: "tela-cli-bridge", version: BRIDGE_VERSION, protocolVersion: PROTOCOL_VERSION, telaVersion },
     recipe: { id: recipe.id, registrySchemaVersion: RECIPE_REGISTRY_DATA.schemaVersion, revision: recipeRevision(recipe), snapshot: recipe },
-    request: { promptSha256: sha256(validated.prompt), seed: validated.seed, durationSeconds: validated.durationSeconds, resolution: validated.resolution, aspectRatio: validated.aspectRatio, generateAudio: true },
+    request: { promptSha256: sha256(validated.prompt), seed: validated.seed, durationSeconds: validated.durationSeconds, resolution: validated.resolution, aspectRatio: validated.aspectRatio, generateAudio: true, audioMode: validated.audioMode, referenceCounts: { images: validated.references.length, videos: validated.referenceVideos.length, audios: validated.referenceAudios.length } },
     inputs, resolved, effectiveArgs: job.args,
     timings: { createdAt: iso(createdAt), startedAt: null, completedAt: null, createdAtMs: createdAt, startedAtMs: null, completedAtMs: null, queueWaitMs: null, processMs: null, totalMs: null, firstStepOutputMs: null, afterFirstStepOutputMs: null },
     vram: job.vram, exit: job.exit, logs: { cli: job.jobLogFile }, output: null, error: null,
@@ -445,7 +528,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && pathname === "/readyz") return sendJson(res, 200, { ready: true });
     if (req.method === "POST" && pathname === "/__bridge/shutdown") { sendJson(res, 200, { stopping: true }); setImmediate(shutdown); return; }
     if (req.method === "POST" && pathname === "/v1/videos") {
-      return sendJson(res, 410, { error: { message: "legacy untyped POST /v1/videos is disabled; use POST /v1/tasks with protocolVersion 1" } });
+      return sendJson(res, 410, { error: { message: "legacy untyped POST /v1/videos is disabled; use POST /v1/tasks with protocolVersion " + PROTOCOL_VERSION } });
     }
     if (req.method === "POST" && pathname === "/v1/tasks") {
       const raw = await readBody(req);

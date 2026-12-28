@@ -2,15 +2,15 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> 非官方社区适配。把本机的 [Tela](https://github.com/sfumato-ai/tela) 推理引擎接入 [Toonflow](https://github.com/Toonflow/Toonflow)，提供带原生音频的 MiniMax H3 FL2VA 与 Ref2VA 视频供应商、本地服务管理和模型下载面板。插件代码以 MIT 许可开源；Tela、Toonflow、MiniMax H3 及其权重不包含在本仓库中。
+> 非官方社区适配。把本机的 [Tela](https://github.com/sfumato-ai/tela) 推理引擎接入 [Toonflow](https://github.com/Toonflow/Toonflow)，提供带原生音频的 MiniMax H3 FL2VA 与 Ref2VA 视频供应商、本地服务管理和模型下载面板。Ref2VA Pika6 支持参考图片、参考视频与独立音频参考输入。插件代码以 MIT 许可开源；Tela、Toonflow、MiniMax H3 及其权重不包含在本仓库中。
 
-English overview: **Tela for Toonflow** is a community tool plugin plus canvas node that let Toonflow use a locally installed Tela engine for FL2VA and image-reference Ref2VA video generation, with audio. It requires a separate Tela installation, model weights, and FFmpeg. The documentation below is in Chinese.
+English overview: **Tela for Toonflow** is a community tool plugin plus canvas node that let Toonflow use a locally installed Tela engine for FL2VA and Ref2VA video generation with audio. Ref2VA Pika6 accepts reference images plus optional video and audio references; Singularity V3 accepts reference images only. It requires a separate Tela installation, model weights, and FFmpeg. The documentation below is in Chinese.
 
 把本机的 [Tela](https://github.com/sfumato-ai/tela) 视频推理引擎接成 Toonflow 的本地媒体供应商。装上这个工具插件后，Toonflow 的 Agent 可以安装供应商、启动或停止 Tela 服务并检查状态；画布里的视频节点随即可以选到 **本地 Tela · MiniMax H3（Turbo8 / Ref2VA / Singularity V3）**。
 
 ## 它提供什么
 
-- **一个 Toonflow 媒体供应商：** 文件 `telaLocalH3.ts`，包含三个模型，生成时自动带原生音频。Singularity V3 是独立可选的原生 Ref2VA 底座，不加载 LoRA，不替换 Pika6。
+- **一个 Toonflow 媒体供应商：** 文件 `telaLocalH3.ts`，包含三个模型，生成时自动带原生音频。Ref2VA Pika6 在接受图片的同时可接受一个 MP4 参考视频和/或一段独立参考音频。Singularity V3 是独立可选的原生 Ref2VA 底座，不加载 LoRA，不替换 Pika6，输入仍只接受参考图片。
 - **一个工具插件：** 包内自带上述供应商源码和本地兼容服务桥。安装工具不会自动改供应商；让 Agent 调用 `telaInstall` 才会把供应商安全地加进 Toonflow。
 - **服务管理：** `telaStart` 在后台启动本插件自带的本地兼容桥；桥把每个任务交给官方 `tela render` CLI 串行执行。`telaStop` 只停自己启动的桥及其当前任务，`telaStatus` 检查 Tela、模型、FFmpeg、端口、已有供应商和服务状态，`telaLogs` 读服务日志，`telaUninstall` 只卸载本插件添加的供应商文件。
 - **模型下载与管理：** `telaModels` 统一负责查询模型目录与下载任务、按当前配置补齐缺失模型、下载/暂停/继续/取消以及校验文件；`telaModelsStart` 单独启动模型中心后台。模型下载默认来自 ModelScope，也可以明确选择 HF-Mirror；Singularity V3 只从 HF-Mirror 下载。状态结果同时按配方列出所需底座、LoRA、文本编码器与 VAE 是否齐备并通过校验，不把“文件在磁盘上”当成“配方就绪”。
@@ -19,7 +19,7 @@ English overview: **Tela for Toonflow** is a community tool plugin plus canvas n
 | 供应商里的模型 | 做什么 | 输入 |
 | --- | --- | --- |
 | **MiniMax H3 Turbo8（带原生音频）** | 文生视频、首帧/尾帧图生视频 | 提示词，可选一张首帧或尾帧图片 |
-| **MiniMax H3 Ref2VA Pika6（参考主体 · 原生音频）** | 参考人物、角色、场景或道具生视频 | 提示词和 1–16 张参考图片 |
+| **MiniMax H3 Ref2VA Pika6（参考主体 · 原生音频）** | 参考人物、角色、场景或道具生视频，可选动作视频线索或声音参考 | 提示词、1–16 张参考图片；可另接 1 个 MP4 参考视频和/或 1 段参考音频 |
 | **MiniMax H3 Ref2VA Singularity V3（参考主体 · 原生音频）** | 独立可选的参考主体视频底座，更重视主体细节与动作 | 提示词和 1–16 张参考图片 |
 
 它不会修改 Toonflow 原有的 ComfyUI 供应商、模型、节点或别人的服务。
@@ -28,10 +28,12 @@ English overview: **Tela for Toonflow** is a community tool plugin plus canvas n
 
 - Windows 11 + Toonflow 桌面端（2026-12-27 版本）。
 - Tela v0.6.1、RTX 5060 Ti 16GB。Tela 本体和模型是独立安装的，不随插件分发。
-- 实测配置：工具插件 v1.3.0 的本地兼容桥调用官方 `tela.exe render`；FL2VA INT8 DiT 或 Ref2VA INT8 DiT；NVFP4-AWQ 文本编码器 `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`；INT8 视频 VAE + FP32 音频 VAE；Spark 开启。v1.3.1 回填了两种模型的真实生成记录；v1.4.0 增加工具侧和画布侧的模型下载管理，不改变已有生成桥与供应商协议。v1.4.1 只更新画布节点 v1.0.2，把面板加宽到 460 像素并让标签与页脚换行。公开发布版 v1.4.2 和节点 v1.0.3 整理了作者信息、默认路径说明和公开文档，没有改动运行逻辑。1.5.0-dev.2 新增共享配方注册表和类型化桥任务协议；1.5.0-dev.3 让状态和节点显示配方级依赖是否校验通过；1.5.0-dev.5 增加 Singularity V3 独立可选底座、HF-Mirror 下载源与热重启，并修复类型化桥的 knots 数组、参考图片传递和 V3 无 LoRA 参数。下面的两条公开记录仍是已发布的 1.3.x 数据；开发版真机回归与 V3 样片见 [验证记录](docs/verification.md)。
+- 实测配置：工具插件本地兼容桥调用官方 `tela.exe render`；FL2VA INT8 DiT 或 Ref2VA INT8 DiT；NVFP4-AWQ 文本编码器 `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`；INT8 视频 VAE + FP32 音频 VAE；Spark 开启。v1.3.1 回填了两种模型的真实生成记录；v1.4.0 增加工具侧和画布侧的模型下载管理，不改变已有生成桥与供应商协议。v1.4.1 只更新画布节点 v1.0.2，把面板加宽到 460 像素并让标签与页脚换行。公开发布版 v1.4.2 和节点 v1.0.3 整理了作者信息、默认路径说明和公开文档，没有改动运行逻辑。1.5.0-dev.2 新增共享配方注册表和类型化桥任务协议；1.5.0-dev.3 让状态和节点显示配方级依赖是否校验通过；1.5.0-dev.5 增加 Singularity V3 独立可选底座、HF-Mirror 下载源与热重启，并修复类型化桥的 knots 数组、参考图片传递和 V3 无 LoRA 参数。1.5.0-dev.6 把桥协议升级到 v2，让 Pika6 接受参考视频与独立音频；V3 与旧输入范围不受影响。下面的两条公开记录仍是已发布的 1.3.x 数据；开发版真机回归、V3 与参考媒体样片见 [验证记录](docs/verification.md)。
 - **FL2VA Turbo8：** `minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors` 用 `:1.0:fold`；Euler、CFG 1.0、8 步、shift 6/3、9 点 LightX2V LightTransfer knots。2026-12-28 经 Toonflow 视频节点真实生成成功：480p、16:9、4 秒，成片 864×480、24 fps、107 帧、4.458 秒，H.264 视频与 AAC 立体声音频。桥记录任务总耗时 68.1 秒；本次新进程冷加载 20.0 秒，CLI 渲染 67.7 秒，其中 DiT 35.4 秒、文本编码 5.2 秒、VAE 解码 4.6 秒、其余约 22.5 秒，峰值显存 13.41 GiB。旧版 `tela serve` 已加载且命中缓存时曾测得单条 157.3 秒；两套耗时口径不同，不直接当作同一基线的加速比。视频专用 Turbo LoRA 搭配原生音频、CFG 1.0 时 CLI 会提示音频可能欠佳；本条保留音轨且能播放，音频质量未做正式评测。
 - **Ref2VA Pika6：** `pika_h3_flex_ref2va_v1_bf16.safetensors` 用 `:1.0:fold`，适配 INT8 底座的融合计算；LCM、CFG 1.0、6 步、shift 12/3、Pika 7 点 knots `1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0`。2026-12-28 经 Toonflow 视频节点真实生成两次成功。第二次用 2 张参考图，480p、16:9、4 秒，成片 864×480、24 fps、107 帧、4.458 秒，H.264 视频与 AAC 立体声音频。官方 CLI 任务从启动到完成 65.1 秒，其中渲染 64.6 秒，模型冷加载就绪 8.7 秒，新提示词文本编码约 6 秒，日志显存峰值 13.43 GiB。第一次 57.0 秒是因为同一提示词命中缓存，不代表每条都这么快。以上是 RTX 5060 Ti 16GB 的单条样片，不是对所有提示词的性能承诺。
 - **Ref2VA Singularity V3：** `Minimax-h3_Singularity_ref2va_v3_pruned_int8.safetensors` 是独立可选的原生底座，不加载 LoRA；Euler、CFG 1.0、25 步、shift 6/3，Tela 默认时间步调度，不加 knots。2026-12-28 经 Toonflow 视频节点以 `h3Ref2vaSingularityV3` 真实生成：2 张参考图、480p、16:9、4 秒，成片 864×480、24 fps、107 帧、4.458 秒，H.264 视频与 AAC 32 kHz 立体声音频。桥记录总耗时 188.4 秒，其中采样 172.5 秒、VAE 解码 4.9 秒，渲染合计 187.7 秒。成片音轨可解码且未削波，平均电平约 −44.2 dBFS、峰值约 −16.4 dBFS；没有做人类听感评审。以上是 RTX 5060 Ti 16GB 的单条样片，不是对所有提示词的性能承诺。
+- **Ref2VA Pika6 · 参考视频动作样例：** 在同一 Toonflow 真实链路中，以 2 张参考图、1 个 1.29 MB 的 5 秒 MP4 参考视频、480p、16:9、5 秒为输入；请求实际为 124 帧、864×480、24 fps、约 5.167 秒，H.264 视频与 AAC 音轨。桥 0.9.0 记录总耗时 124.882 秒，整卡采样显存从基线 984 MiB 到峰值 14596 MiB；实际参数包含两条图片 `--ref`、一条视频 `--ref` 和 `--audio forced`。成片 975234 字节，SHA-256 `f537717b52c7b0053688aeeadc6a34f641c47cea80af558227d3195aae467e5f`。目视确认人物、旧设备和双手动作在抽样的起点、转折、终点与 1:1 裁切中连续；未做动作复刻精度、逐帧质量或跨素材保证。
+- **Ref2VA Pika6 · 独立音频参考样例：** 同样从 Toonflow 节点提交 2 张参考图和 1 段 WAV 音频参考，480p、16:9、5 秒、无参考视频；桥记录总耗时 80.438 秒，整卡采样显存从基线 1016 MiB 到峰值 14694 MiB，实际参数为 `--ref ref-audio-1.wav --audio generate`。成片 124 帧、864×480、24 fps、约 5.167 秒，889145 字节，SHA-256 `e5a0ab6a0f47ca2a9c60c8830d83ea637f81e5df92f9667dbdb178f7e04bcd1f`。音轨可解码，平均电平约 −32.99 dBFS、峰值约 −12.3 dBFS；抽样可见说话时的口型变化和末段指示灯亮起。独立音频是声学风格与音色线索，不能据此保证克隆说话人身份、逐字台词或自动语音识别结果。两条样片均属于私有创作项目，未随仓库分发。
 - Tela 的 nvfp4a8 文本编码器只用于 RTX 50 / Blackwell；其他显卡可在设置里改 `int8`，但需要自己下载对应的 INT8 文本编码器，速度会明显更慢。
 
 ## 前置准备
@@ -118,14 +120,23 @@ FL2VA 不接受普通参考图片、参考视频或参考音频。需要按多�
 
 ### Ref2VA 的用法
 
-1. 在视频节点的模型里选 **MiniMax H3 Ref2VA Pika6（参考主体 · 原生音频）** 或 **MiniMax H3 Ref2VA Singularity V3（参考主体 · 原生音频）**。Pika6 更快；V3 更重视主体细节与动作，生成更慢，并且需要单独下载底座。两者的模式都只有图片参考一种，在 Toonflow 中显示为 `["imageReference:16"]` 这一数组模式；不要选首帧或尾帧模式。
+1. 在视频节点的模型里选 **MiniMax H3 Ref2VA Pika6（参考主体 · 原生音频）** 或 **MiniMax H3 Ref2VA Singularity V3（参考主体 · 原生音频）**。Pika6 更快，能接受参考图片之外的视频或音频线索；V3 更重视主体细节与动作，生成更慢，需要单独下载底座，输入仍只接受参考图片。两者都使用参考图片模式，不要选首帧或尾帧模式。
 2. 把清晰的正面或多角度角色设定图、场景图、道具图接到视频节点的**参考图片**输入。按连接顺序，第 1 张是 `<Picture 1>`，第 2 张是 `<Picture 2>`，最多 16 张。若用 Agent 设置节点，先连接图片，再用 `node:setConfig` 把 `providerId` 设为 `telaLocalH3`、`modelId` 设为 `h3Ref2vaPika6` 或 `h3Ref2vaSingularityV3`、`mode` 设为 `["imageReference:16"]`。
 3. 在提示词中直接写 `<Picture 1>` 等标记，说明每张图锁定什么。Tela 不识别 Toonflow 的 `{{ref N}}`，本适配会在请求前直接拒绝该写法。
 4. 建议写完整的 H3 六段式提示词，明确主体定义、保留程度、镜头动作、环境声和音乐。角色图适合锁定外观；如果只想借风格、光影或局部特征，写 `partially_preserved` 或 `attribute_transfer`，不要一律写 `fully_preserved`。同一个主体需要多个角度时，可以指定参考图对应同一角色的不同视角，并说明各自补充什么。详细模板和骨架见工具内嵌的供应商说明。
 
-Pika6 与 V3 当前都只适配图片参考，不接受首帧、尾帧、参考视频、参考音频、额外 `other` 参数或关闭音频。请求前会检查图片数量和大小，每张上限 32MB，支持 PNG、JPEG、WebP。
+Pika6 的完整输入是至少 1 张、最多 16 张参考图片，另可接 1 个参考视频、1 段参考音频或两者同时；V3 只接受 1–16 张参考图片。不要给任一配方混用首帧/尾帧，也不要传额外 `other` 参数或关闭音频。图片支持 PNG、JPEG、WebP，每张上限 32 MB；参考视频支持 MP4，上限 64 MB；参考音频支持 WAV、FLAC、OGG、MP3、M4A，上限 32 MB。请求前会核对数量、大小、声明的 MIME 与文件魔数。
 
-参考视频与参考音频在 Toonflow 原生视频节点中的实测失败位置、代码边界和后续要改动的层见 [参考视频与音频的入口契约](docs/wave3-input-contract.md)。
+### Pika6 的参考视频与独立音频
+
+- **只连参考图片**：与旧用法相同，生成原生音轨。`mode` 为 `["imageReference:16"]`。
+- **参考图片加参考视频**：把 1 个 MP4 接到视频节点的参考视频输入。桥向 Tela 传 `--ref <video>` 和 `--audio forced`，输出保留视频里的原声；适合提供动作节奏、镜头或画面线索。不要把“提供参考视频”理解成逐帧复制或精确动作捕捉。
+- **参考图片加独立音频**：把 1 段音频接到参考音频输入，不连参考视频。桥传 `--ref <audio> --audio generate`，模型生成新的画面与音轨，音频参考提供声学风格或音色线索。它不等同于专门的音色克隆服务，也不保证台词逐字准确。
+- **参考图片、参考视频和独立音频都连接**：桥同时接收两者，传两条 `--ref`，并因存在独立音频而使用 `--audio generate`。若只提供参考视频而没有独立音频，才保留视频原声。
+
+在 Toonflow 里连接上述素材时，Pika6 的组合模式为 `["imageReference:16","videoReference:1","audioReference:1"]`，可只取其中可用的音视频类别；不要手动填首尾帧模式。用 Agent 调用 `node:setConfig` 时，`providerId` 设为 `telaLocalH3`、`modelId` 设为 `h3Ref2vaPika6`；可先连接素材再读取节点模式，或明确提交包含实际接入类别的模式数组。实际生成会记录清单，排查可看 `request.referenceCounts` 与 `request.audioMode`。
+
+参考视频/音频适配的原始 Toonflow 入口实测、从拒绝到通过的验证与边界见 [参考媒体实现记录](docs/wave3-input-contract.md)。
 
 ## 模型中心节点
 
@@ -155,7 +166,7 @@ Pika6 与 V3 当前都只适配图片参考，不接受首帧、尾帧、参考�
 
 ## 任务协议与运行清单
 
-开发版 1.5.0-dev.2 把供应商到本地桥的请求改为带版本的类型化任务，并在每个任务旁记录可复查的运行清单。正常使用 Toonflow 时不需要手工调用这些接口；供应商会按配方填写请求。协议、字段与清单内容见 [任务协议 v1](docs/bridge-protocol.md)。
+开发版 1.5.0-dev.2 把供应商到本地桥的请求改为带版本的类型化任务，并在每个任务旁记录可复查的运行清单。1.5.0-dev.6 将协议升级到 v2，新增参考视频与参考音频两类输入；正常使用 Toonflow 时不需要手工调用这些接口，供应商会按配方填写请求。协议、字段与清单内容见 [任务协议 v2](docs/bridge-protocol.md)。
 
 - 桥只接收配方声明的输入和值；未知字段与不支持的组合会明确报错，不再静默忽略。
 - 每个任务保留提示词、输入图片、CLI 日志、成片与 `manifest.json`；清单包含最终生效的 CLI 参数、配方修订、seed、输入与输出哈希、计时、显存遥测、退出原因和版本。
@@ -163,7 +174,7 @@ Pika6 与 V3 当前都只适配图片参考，不接受首帧、尾帧、参考�
 
 开发版在模型中心状态里返回 `recipes`，并为每个配方列出底座、LoRA、文本编码器和两项 VAE 的实际状态与阻塞原因。`telaModels` 状态只返回配方摘要；画布节点 v1.0.5 顶部显示必需配方的就绪数与可选底座的就绪数，模型列表仍显示单个文件的“已安装”与“已校验”。两类状态含义不同：必需文件安装齐但未完成本轮 SHA-256 校验时，配方显示待校验而不是就绪。V3 未安装时显示「可选未下载」，不会拉低必需配方的就绪数。
 
-开发版的检查范围仍有限：注册表和桥契约通过离线检查，模型中心的配方就绪视图在本机实际权重目录与空目录下验证过。本机开发版实测模型服务 1.2.0 返回三条配方；九项模型中八项已安装并通过本轮校验，只剩可选的 INT8 文本编码器未安装，三条配方均已就绪。旧的两条默认路径和 V3 新增路径都完成了真机端到端生成。当前只实测了 480p、16:9、4 秒及少量参考图，768p、更长时长和满载 16 张参考图仍未逐项验收。
+开发版的检查范围仍有限：注册表和桥契约通过直接调用与类型/回归检查，模型中心的配方就绪视图在本机实际权重目录与空目录下验证过。本机开发版实测模型服务 1.2.0 返回三条配方；九项模型中八项已安装并通过本轮校验，只剩可选的 INT8 文本编码器未安装，三条配方均已就绪。Turbo8、Pika6 图片参考和 V3 都完成了 Toonflow 真机端到端生成；Pika6 另外验收了 5 秒、两张参考图加一个参考视频，以及两张参考图加一段独立 WAV。当前只实测 480p、16:9、4 或 5 秒及少量参考图；768p、更长时长、满载 16 张参考图、仅视频与仅音频的独立真机样片仍未逐项验收。
 
 ## 分发说明
 
@@ -200,7 +211,7 @@ Pika6 与 V3 当前都只适配图片参考，不接受首帧、尾帧、参考�
 - 供应商运行在 Toonflow 的受限媒体供应商 VM 中，没有文件系统或子进程权限；图片通过 Toonflow 传入的请求素材读取，再以 data URI 提交给桥。最多 16 张参考图片；桥按类型化任务协议接收请求，并提供任务状态、运行清单与成片内容接口，Toonflow 照常取回成片。
 - 工具插件在 Toonflow 服务端以可信代码运行，会写入并启动 `~/.telaForToonflow/tela-cli-bridge.mjs`，按你的配置启动或结束本地桥及 `tela.exe` 子进程，并读写 `~/.telaForToonflow/` 的 `server.json`、`tela-server.log`、`work/`。参考图、提示词文本和输出成片会暂存在 `work/jobs/<任务ID>/`，不会自动清理；分享日志或工作目录前请自行检查是否含素材。请只安装来源可信的 `.tool.js`。
 - Tela 的许可是 BUSL-1.1，每个版本发布 4 年后转 Apache-2.0；小规模或非生产通常免费，大规模商业生产、白标或托管竞品 API 可能需商业许可，以 Tela 仓库为准。H3 模型权重有各自许可。分享本插件不等于分发或转授 Tela 本体或模型的许可，请对方按 Tela 官方文档自行安装。
-- 本插件适配三种配置：FL2VA INT8 加 8 步 Turbo LoRA，Ref2VA INT8 加 Pika flex LoRA 的图片参考，以及独立可选的 Ref2VA Singularity V3 INT8 原生底座。Pika 使用适合 INT8 的 `fold` 融合，不使用 `branch`；V3 不加载 LoRA。三者都不提供参考视频、参考音频、水印开关、分段多镜头、二采或任意其他 LoRA 配置。
+- 本插件适配三种配置：FL2VA INT8 加 8 步 Turbo LoRA，Ref2VA INT8 加 Pika flex LoRA 的参考主体与可选视频/音频参考，以及独立可选的 Ref2VA Singularity V3 INT8 原生底座。Pika 使用适合 INT8 的 `fold` 融合，不使用 `branch`；V3 不加载 LoRA，仍只接受参考图片。三者都不提供水印开关、分段多镜头、二采、任意 LoRA、任意调度或开放参数表单。参考视频与独立音频输入只在 Pika6 上开放，数量上限各为 1；桥仍串行执行任务，每条任务独立冷加载模型。
 
 ## 参与开发与许可证
 
