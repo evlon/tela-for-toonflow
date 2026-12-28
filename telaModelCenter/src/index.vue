@@ -12,11 +12,22 @@
       </header>
 
       <div v-if="status" class="summaryRow">
-        <span :class="['summaryBadge', requiredReady ? 'isReady' : 'isWait']">
-          {{ requiredInstalled }} / {{ requiredTotal }} 必需模型已就绪
+        <span :class="['summaryBadge', recipeSummaryReady ? 'isReady' : 'isWait']">
+          {{ recipeSummaryText }}
         </span>
         <span class="diskInfo" :title="diskTitle">可用 {{ gigabytes(status.disk?.freeBytes) }}</span>
       </div>
+
+      <section v-if="recipes.length" class="recipeList" aria-label="配方就绪状态">
+        <article v-for="recipe in recipes" :key="recipe.id" :class="['recipeCard', { isReady: recipe.ready }]">
+          <div class="recipeTop">
+            <span class="recipeName">{{ recipe.label }}</span>
+            <span :class="['recipeState', recipe.ready ? 'tone-ready' : 'tone-blocked']">{{ recipeStateLabel(recipe) }}</span>
+          </div>
+          <div v-if="recipe.ready" class="recipeHint">底座、LoRA、文本编码器与 VAE 均已校验，可在这个配方对应的视频节点使用。</div>
+          <div v-else class="recipeBlockers">{{ blockerText(recipe) }}</div>
+        </article>
+      </section>
 
       <nav v-if="status" class="groupTabs" aria-label="模型分组">
         <button
@@ -163,8 +174,27 @@ type ModelStatus = {
   modelsDir: string;
   items: ModelItem[];
   tasks?: ModelTask[];
-  counts?: { requiredInstalled?: number; requiredMissing?: number };
+  recipes?: ModelRecipe[];
+  counts?: { requiredInstalled?: number; requiredMissing?: number; recipesReady?: number; recipesTotal?: number };
   disk?: { freeBytes?: number };
+};
+
+type ModelRecipeDependency = {
+  itemId?: string | null;
+  role: string;
+  filename: string;
+  state: string;
+  reason?: string;
+};
+
+type ModelRecipe = {
+  id: string;
+  modelId: string;
+  label: string;
+  verification: string;
+  ready: boolean;
+  state: string;
+  blockers: ModelRecipeDependency[];
 };
 
 const { nodeProps } = useNode({ label: "Tela 模型中心" });
@@ -194,7 +224,12 @@ const groupedModels = computed(() => {
 const visibleModels = computed(() => groupedModels.value.find((entry) => entry.id === activeGroup.value)?.items || []);
 const requiredTotal = computed(() => (status.value?.items || []).filter((item) => item.required).length);
 const requiredInstalled = computed(() => (status.value?.items || []).filter((item) => item.required && item.installed).length);
-const requiredReady = computed(() => requiredTotal.value > 0 && requiredInstalled.value === requiredTotal.value);
+const recipes = computed(() => status.value?.recipes || []);
+const recipesReady = computed(() => recipes.value.filter((recipe) => recipe.ready).length);
+const recipeSummaryReady = computed(() => recipes.value.length > 0 && recipesReady.value === recipes.value.length);
+const recipeSummaryText = computed(() => recipes.value.length
+  ? `${recipesReady.value} / ${recipes.value.length} 配方就绪 · ${requiredInstalled.value} / ${requiredTotal.value} 必需模型已安装`
+  : `${requiredInstalled.value} / ${requiredTotal.value} 必需模型已安装`);
 const diskTitle = computed(() => status.value?.modelsDir ? `模型目录：${status.value.modelsDir}` : "");
 
 function apiErrorText(cause: unknown) {
@@ -271,6 +306,15 @@ function toneOf(item: ModelItem) {
 
 function stateLabel(item: ModelItem) {
   return { downloading: "下载中", queued: "排队中", paused: "已暂停", verifying: "校验中", verified: "已校验", installed: "已安装", failed: "需处理", completed: "已完成", missing: "未安装" }[toneOf(item)] || "未安装";
+}
+
+function recipeStateLabel(recipe: ModelRecipe) {
+  return { ready: "就绪", candidate: "候选未验证", preparing: "依赖准备中", missing: "缺模型", unverified: "待校验", partial: "缓存未完成", invalid: "文件异常", paused: "下载暂停", failed: "需处理" }[recipe.state] || "未就绪";
+}
+
+function blockerText(recipe: ModelRecipe) {
+  if (!recipe.blockers.length) return recipe.verification === "verified" ? "当前依赖尚未全部通过校验。" : "这个配方还没有经过本机成片验证。";
+  return recipe.blockers.map((blocker) => `${blocker.itemId || blocker.filename}：${blocker.reason || "未就绪"}`).join("；");
 }
 
 function hasActiveDownload(item: ModelItem) {
@@ -444,6 +488,53 @@ button:disabled {
 .summaryBadge.isWait {
   background: #493b1a;
   color: #f0cc75;
+}
+.recipeList {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.recipeCard {
+  border: 1px solid #47412d;
+  border-radius: 7px;
+  padding: 7px 9px;
+  background: #28281f;
+}
+.recipeCard.isReady {
+  border-color: #285443;
+  background: #192e2a;
+}
+.recipeTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.recipeName {
+  min-width: 0;
+  color: #e3edf1;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.recipeState {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+}
+.tone-ready {
+  color: #75dfb5;
+}
+.tone-blocked {
+  color: #f0cc75;
+}
+.recipeHint, .recipeBlockers {
+  margin-top: 3px;
+  color: #9bb3bc;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.recipeBlockers {
+  color: #e0bd7a;
 }
 .diskInfo {
   color: #92a7b3;

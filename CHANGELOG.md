@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0-dev.3 — 2026-12-28
+
+- Derive required model files from verified recipes instead of a second hard-coded list, and expose per-recipe dependency readiness with explicit missing, unverified, preparing and blocked states.
+- Show recipe readiness separately from file installation in the model-center canvas node v1.0.4; installed-but-unchecked files no longer count as a ready recipe.
+- Correct the typed bridge's knots array and first-frame request forwarding found by the contract review. No real GPU regression is claimed for this development version yet.
+- Installed the development tool and node in the local Toonflow and confirmed through its MCP that model-center service 1.1.0 returns both recipes with per-dependency blockers. Real installed files without a current SHA-256 record correctly show as unverified; no canvas screenshot review or real-weight render is claimed for this version.
+
 ## 1.5.0-dev.2 — 2026-12-28
 
 - Replace the permissive legacy bridge request with typed `POST /v1/tasks` protocol v1. Unknown fields, wrong protocol versions, unsupported recipe inputs and invalid values are rejected instead of silently ignored.

@@ -394,6 +394,15 @@ function summarizeModelService(status: any) {
     disk: status.disk,
     activeTasks: (status.tasks ?? []).filter((task: any) => ["queued", "downloading", "verifying", "paused", "failed"].includes(task.status)),
     items: (status.items ?? []).map((item: any) => ({ id: item.id, name: item.name, installed: item.installed, verified: item.verified, required: item.required, state: item.state, bytes: item.bytes, finalBytes: item.finalBytes, partialBytes: item.partialBytes, optional: item.optional })),
+    recipes: (status.recipes ?? []).map((recipe: any) => ({
+      id: recipe.id,
+      modelId: recipe.modelId,
+      label: recipe.label,
+      verification: recipe.verification,
+      ready: recipe.ready,
+      state: recipe.state,
+      blockers: (recipe.blockers ?? []).map((dependency: any) => ({ itemId: dependency.itemId, role: dependency.role, filename: dependency.filename, state: dependency.state, reason: dependency.reason })),
+    })),
   };
 }
 
@@ -442,7 +451,7 @@ async function ensureModelService(config: ToolConfig, cwd: string) {
     return { started: false, alreadyRunning: true, pid: status.pid, port: config.modelPort, logFile, ...status };
   }
   if (!state) {
-    await writeFile(scriptPath, modelServiceTemplate, "utf8");
+    await writeFile(scriptPath, modelServiceSource(), "utf8");
     const env: Record<string, string | undefined> = { ...process.env, TELA_MODELS: modelsDir, TELA_TEXT_QUANT: config.textQuant, TELA_MODEL_PORT: String(config.modelPort), TELA_FOR_TOONFLOW_HOME: runtimeDir };
     await appendFile(logFile, `\n[${new Date().toISOString()}] starting Tela model center: ${process.execPath} ${scriptPath}\n`, "utf8");
     const logFd = openSync(logFile, "a");
@@ -581,6 +590,11 @@ function providerSource(baseUrl: string, fl2vLoraFile: string) {
 function bridgeSource(fl2vLoraFile: string) {
   if (!bridgeTemplate.includes("__RECIPE_REGISTRY__")) throw new Error("内置的 Tela 批处理桥模板缺少配方注册表占位符。");
   return bridgeTemplate.replace("__RECIPE_REGISTRY__", () => JSON.stringify(resolvedRecipeRegistry(fl2vLoraFile)));
+}
+
+function modelServiceSource() {
+  if (!modelServiceTemplate.includes("__RECIPE_REGISTRY__")) throw new Error("内置的 Tela 模型中心模板缺少配方注册表占位符。");
+  return modelServiceTemplate.replace("__RECIPE_REGISTRY__", () => JSON.stringify(resolvedRecipeRegistry(FL2V_TURBO_LORA_FILES[1])));
 }
 
 function sourceRevision(source: string) {

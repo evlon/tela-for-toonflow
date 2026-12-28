@@ -4,7 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 
-const serviceVersion = "1.0.0";
+const serviceVersion = "1.1.0";
 const port = Number(process.env.TELA_MODEL_PORT || 18766);
 const runtimeDir = path.resolve(process.env.TELA_FOR_TOONFLOW_HOME || path.join(os.homedir(), ".telaForToonflow"));
 fs.mkdirSync(runtimeDir, { recursive: true });
@@ -14,6 +14,12 @@ let textQuant = process.env.TELA_TEXT_QUANT || "nvfp4a8";
 if (!["nvfp4a8", "int8", "auto"].includes(textQuant)) textQuant = "nvfp4a8";
 const clientHeader = "x-tela-model-client";
 const maxConnections = 2;
+const RECIPE_REGISTRY_DATA = __RECIPE_REGISTRY__;
+if (!RECIPE_REGISTRY_DATA || RECIPE_REGISTRY_DATA.schemaVersion !== 1 || !Array.isArray(RECIPE_REGISTRY_DATA.recipes)) {
+  throw new Error("内置 Tela 配方注册表无效，请重新安装 telaForToonflow 工具插件。");
+}
+const RECIPE_REGISTRY = RECIPE_REGISTRY_DATA.recipes;
+const sharedRecipeIds = ["videoVae", "audioVae"];
 
 const catalog = [
   { id: "fl2vInt8", name: "FL2VA 主模型 · INT8", role: "视频主模型", folder: "diffusion_models", filename: "minimax_h3_fl2va_pruned_int8_convrot.safetensors", bytes: 20970379616, sha256: "e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a", groups: ["all", "fl2v"], description: "文生视频 / 首尾帧生成。8 步 Turbo，适合 768p 与 480p。", optional: false },
@@ -47,7 +53,30 @@ function taskById(id) { return tasks.find((task) => task.id === id); }
 function targetPath(item) { return path.join(modelsDir, item.folder, item.filename); }
 function partPath(item) { return targetPath(item) + ".part"; }
 function currentTextId() { return textQuant === "int8" ? "textInt8" : "textNvfp4"; }
-function requiredIds() { return ["fl2vInt8", "ref2vInt8", currentTextId(), "videoVae", "audioVae", "turbo8Fl2v", "pikaRef2v"]; }
+function catalogByFilename(filename) { return catalog.find((item) => item.filename === filename) ?? null; }
+function recipeDependencies(recipe) {
+  const checkpoint = catalogByFilename(recipe.checkpoint);
+  const dependencies = [{ role: "checkpoint", itemId: checkpoint?.id ?? null, filename: recipe.checkpoint }];
+  for (const lora of recipe.loras) {
+    const item = catalogByFilename(lora.file);
+    dependencies.push({ role: "lora", itemId: item?.id ?? null, filename: lora.file, strength: lora.strength, apply: lora.apply });
+  }
+  for (const id of [currentTextId(), ...sharedRecipeIds]) {
+    const item = itemById(id);
+    dependencies.push({ role: id === currentTextId() ? "textEncoder" : "vae", itemId: item.id, filename: item.filename });
+  }
+  return dependencies;
+}
+function requiredIds() {
+  const required = new Set();
+  for (const recipe of RECIPE_REGISTRY) {
+    if (recipe.verification !== "verified") continue;
+    for (const dependency of recipeDependencies(recipe)) {
+      if (dependency.itemId) required.add(dependency.itemId);
+    }
+  }
+  return catalog.filter((item) => required.has(item.id)).map((item) => item.id);
+}
 function isActive(task) { return ["queued", "downloading", "verifying"].includes(task.status); }
 function publicTask(task) {
   const copy = { ...task };
@@ -118,6 +147,61 @@ function mergedItem(item) {
   else if (partInfo.exists) state = "partial";
   return { ...item, installed, verified: installed && verified[item.id] === item.sha256, state, required: requiredIds().includes(item.id), target, finalBytes: finalInfo.bytes, partialBytes: partInfo.bytes, task: activeTask ? publicTask(activeTask) : task ? publicTask(task) : null, sources: Object.entries(sources).map(([id, entry]) => ({ id, label: entry.label })) };
 }
+function recipeReadiness(recipe, merged) {
+  const byId = new Map(merged.map((item) => [item.id, item]));
+  const dependencies = recipeDependencies(recipe).map((dependency) => {
+    const item = dependency.itemId ? byId.get(dependency.itemId) : null;
+    const state = item ? item.state : "unregistered";
+    return {
+      ...dependency,
+      state,
+      installed: item?.installed === true,
+      verified: item?.verified === true,
+      bytes: item?.bytes ?? null,
+      finalBytes: item?.finalBytes ?? null,
+      partialBytes: item?.partialBytes ?? null,
+    };
+  });
+  const blockers = dependencies.filter((dependency) => !dependency.verified).map((dependency) => ({
+    ...dependency,
+    reason: {
+      missing: "缺少模型文件",
+      unregistered: "配方依赖未登记到模型目录，无法下载或校验",
+      installed: "已安装，但尚未通过 SHA-256 校验",
+      queued: "正在等待下载",
+      downloading: "正在下载",
+      verifying: "正在校验 SHA-256",
+      paused: "下载已暂停",
+      failed: "下载或校验失败",
+      invalid: "文件大小与登记值不一致",
+      partial: "只有未完成的缓存，尚不可用",
+    }[dependency.state] ?? "依赖未就绪",
+  }));
+  let state = "ready";
+  if (recipe.verification !== "verified") state = "candidate";
+  else if (blockers.length) {
+    const states = new Set(dependencies.map((dependency) => dependency.state));
+    if (["downloading", "queued", "verifying"].some((value) => states.has(value))) state = "preparing";
+    else if (states.has("missing") || states.has("unregistered")) state = "missing";
+    else if (states.has("installed")) state = "unverified";
+    else if (states.has("partial")) state = "partial";
+    else if (states.has("invalid")) state = "invalid";
+    else if (states.has("paused")) state = "paused";
+    else state = "failed";
+  }
+  return {
+    schemaVersion: 1,
+    id: recipe.id,
+    modelId: recipe.modelId,
+    label: recipe.label,
+    verification: recipe.verification,
+    reference: recipe.reference,
+    ready: state === "ready",
+    state,
+    dependencies,
+    blockers,
+  };
+}
 function diskInfo() {
   try {
     const info = fs.statfsSync(modelsDir);
@@ -126,16 +210,18 @@ function diskInfo() {
 }
 function statusPayload() {
   const merged = catalog.map(mergedItem);
+  const recipes = RECIPE_REGISTRY.map((recipe) => recipeReadiness(recipe, merged));
   const required = requiredIds();
   const requiredItems = merged.filter((item) => required.includes(item.id));
   return {
     service: "telaModelCenter", version: serviceVersion, pid: process.pid, startedAt,
-    modelsDir, textQuant, currentTextId: currentTextId(), requiredIds: required, categories,
+    modelsDir, textQuant, currentTextId: currentTextId(), requiredIds: required, categories, recipeRegistrySchemaVersion: RECIPE_REGISTRY_DATA.schemaVersion, recipes,
     items: merged, tasks: tasks.map(publicTask), disk: diskInfo(), updatedAt: Date.now(),
     counts: {
       total: merged.length, installed: merged.filter((item) => item.installed).length, verified: merged.filter((item) => item.verified).length,
       missing: merged.filter((item) => !item.installed && !["queued", "downloading", "verifying", "paused", "failed"].includes(item.state)).length,
-      requiredMissing: requiredItems.filter((item) => !item.installed).length, requiredInstalled: requiredItems.filter((item) => item.installed).length
+      requiredMissing: requiredItems.filter((item) => !item.installed).length, requiredInstalled: requiredItems.filter((item) => item.installed).length,
+      recipesReady: recipes.filter((recipe) => recipe.ready).length, recipesTotal: recipes.length
     }
   };
 }
