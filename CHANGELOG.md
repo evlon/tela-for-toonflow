@@ -1,5 +1,13 @@
 # Changelog
 
+## Tela Studio 0.1.12 — 2026-12-29
+
+- Fix normal full-timeline preview stopping at the boundary between two clips. The next animation frame is now scheduled before the switch guard, so playback reaches the last clip and stops at the end on its own. This and the following hardening changes are in the same standalone Studio node; the issue was found during real interaction testing, not inferred from a static read.
+- Replace raw FFmpeg probe errors shown after choosing an unusable video or audio file with short, actionable messages. Keep the timeout distinction and separate corrupt/unsupported input from missing or unreadable files.
+- Make failed exports readable without leaking machine paths or raw stderr: the banner now distinguishes damaged or undecodable frozen media, a missing frozen file, an unavailable encoder or filter, insufficient space and permission errors, and otherwise gives a generic next step.
+- Clear the previous preview/export notice when a new export starts, so a stale cancellation or success message cannot sit beside a new progress indicator. This was found by real cancellation and long-export runs.
+- Verified in the installed Toonflow desktop node on Windows 11. Real runs covered corrupt and missing frozen inputs, invalid video and audio probes, cancellation with no partial `film-` file or leftover `ffmpeg` process, recovery, and a complete 95.37-second three-clip synthetic export. The final 0.1.12 artifact was compared with the installed host copy and both hashes match. See `docs/verification.md` for measurements and limits. Pointer dragging of cards or trim handles, concurrent exports, disk-full/permission failures and artificial missing-codec/filter failures were not made acceptance claims.
+
 ## 1.5.0-dev.8 — 2026-12-29
 
 - Correct the embedded model service version to 1.2.1 so the running service, model-center compatibility check and recipe readiness report agree. The AnyFlow2 recipe, provider model IDs and wire protocol are unchanged from dev.7.

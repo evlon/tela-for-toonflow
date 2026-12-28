@@ -588,6 +588,40 @@ function parseFrameRate(value: unknown) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 24;
 }
 
+function describeProbeError(cause: unknown) {
+  const raw = messageOf(cause);
+  if (raw === "读取媒体信息超时") return raw;
+  if (/Invalid data found|moov atom not found|Invalid NAL|Error while decoding|could not find codec|not a valid/i.test(raw)) {
+    return "媒体文件已损坏，或不是受支持的编码格式";
+  }
+  if (/No such file|Permission denied|can't open/i.test(raw)) return "媒体源文件不存在或无法读取";
+  return "无法读取媒体信息，请确认文件编码受支持";
+}
+
+function describeExportError(cause: unknown) {
+  const raw = messageOf(cause);
+  if (raw === "导出完成但结果无法读取") return raw;
+  if (/Invalid data found|moov atom not found|Invalid NAL|Error while decoding|could not find codec/i.test(raw)) {
+    return "冻结的媒体文件已损坏或无法解码，请重新加入该素材";
+  }
+  if (/No such file or directory|Error opening input file.*No such file|ENOENT/i.test(raw)) {
+    return "有冻结的媒体文件已丢失，请检查工作区文件完整性";
+  }
+  if (/Unknown encoder|could not find encoder|Encoder .* not found/i.test(raw)) {
+    return "当前 FFmpeg 缺少所需的视频编码器";
+  }
+  if (/No such filter|Filter .* not found/i.test(raw)) {
+    return "当前 FFmpeg 缺少所需的媒体处理滤镜";
+  }
+  if (/No space left on device|ENOSPC/i.test(raw)) {
+    return "导出磁盘空间不足";
+  }
+  if (/Permission denied|EACCES|EPERM/i.test(raw)) {
+    return "无法写入成片，请检查工作区或磁盘权限";
+  }
+  return "FFmpeg 未能完成出片，请检查冻结素材是否完整以及编码器和磁盘空间";
+}
+
 async function probeMedia(path: string, kind: "video" | "audio") {
   const factory = await ffmpeg();
   const info = await new Promise<Record<string, any>>((resolve, reject) => {
@@ -596,7 +630,7 @@ async function probeMedia(path: string, kind: "video" | "audio") {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      if (error) reject(error);
+      if (error) reject(new Error(describeProbeError(error)));
       else resolve(value || {});
     };
     const timer = setTimeout(() => finish(new Error("读取媒体信息超时")), 30000);
@@ -1158,8 +1192,9 @@ function finishPlayback() {
 }
 
 function tickPlayback() {
-  if (!playing.value || switchingClip) return;
+  if (!playing.value) return;
   rafHandle = requestAnimationFrame(tickPlayback);
+  if (switchingClip) return;
   const video = playerEl.value;
   const clip = project.value.clips[loadedClipIndex.value];
   if (!video || !clip) return;
@@ -1399,6 +1434,7 @@ async function exportFilm() {
   exportController = new AbortController();
   exporting.value = true;
   exportError.value = "";
+  noticeMessage.value = "";
   exportPercent.value = 0;
   const ws = files.getWorkspaceFiles();
   const frozenProject = clone(project.value);
@@ -1439,7 +1475,7 @@ async function exportFilm() {
         const parsed = typeof fromFrames === "number" && Number.isFinite(fromFrames) ? fromFrames : (timemarkToSeconds(progress?.timemark) / Math.max(total, 0.01) * 100);
         exportPercent.value = Math.round(clamp(parsed, 0, 100));
       });
-      command.on("error", (cause: unknown, _stdout?: unknown, stderr?: unknown) => finish(new Error(`${messageOf(cause)}${stderr ? ` · ${String(stderr).slice(-240)}` : ""}`)));
+      command.on("error", (cause: unknown) => finish(cause));
       command.on("end", () => finish());
       try {
         command.run();
@@ -1470,7 +1506,7 @@ async function exportFilm() {
     if (exportController.signal.aborted) {
       noticeMessage.value = "已取消导出；未完成的文件不会列为成片。";
     } else {
-      exportError.value = `导出未完成：${messageOf(cause)}`;
+      exportError.value = `导出未完成：${describeExportError(cause)}`;
     }
   } finally {
     if (!completed) {
@@ -1566,9 +1602,10 @@ h1 { margin: 0; font: 700 27px/1.05 Georgia, "Times New Roman", serif; letter-sp
 .saveState.error i { background: #ff6f73; }
 .headerDivider { width: 1px; height: 16px; background: var(--line); }
 .clipCount { color: #b5cbd0; }
-.messageBar { position: absolute; z-index: 40; top: 140px; left: 24px; right: 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 8px 12px; border: 1px solid rgba(255,179,90,0.3); border-radius: 8px; background: #2a251d; color: #ffdcae; box-shadow: 0 12px 28px rgba(0,0,0,0.48); font-size: 12px; }
+.messageBar { position: absolute; z-index: 40; top: 140px; left: 24px; right: 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 8px 12px; border: 1px solid rgba(255,179,90,0.3); border-radius: 8px; background: #2a251d; color: #ffdcae; box-shadow: 0 12px 28px rgba(0,0,0,0.48); font-size: 12px; max-height: 96px; overflow: auto; }
+.messageBar span { min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
 .messageBar.messageError { border-color: rgba(255,111,115,0.45); background: #352126; color: #ffbabb; }
-.messageBar button { color: inherit; opacity: 0.65; font-size: 18px; line-height: 1; padding: 0 3px; }
+.messageBar button { flex: 0 0 auto; color: inherit; opacity: 0.65; font-size: 18px; line-height: 1; padding: 0 3px; }
 .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 8px 24px; }
 .toolGroup, .transport, .updateActions, .materialHeaderActions, .mixerActions, .exportActions, .inspectorMove, .emptyActions { display: flex; align-items: center; gap: 8px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 12px; border-radius: 7px; border: 1px solid var(--line); background: rgba(136,177,188,0.075); color: #c9dce0; font-size: 12px; font-weight: 600; transition: background 0.16s, border-color 0.16s, transform 0.16s; }
