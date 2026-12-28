@@ -1,0 +1,183 @@
+# Tela for Toonflow
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+> 非官方社区适配。把本机的 [Tela](https://github.com/sfumato-ai/tela) 推理引擎接入 [Toonflow](https://github.com/Toonflow/Toonflow)，提供带原生音频的 MiniMax H3 FL2VA 与 Ref2VA 视频供应商、本地服务管理和模型下载面板。插件代码以 MIT 许可开源；Tela、Toonflow、MiniMax H3 及其权重不包含在本仓库中。
+
+English overview: **Tela for Toonflow** is a community tool plugin plus canvas node that let Toonflow use a locally installed Tela engine for FL2VA and image-reference Ref2VA video generation, with audio. It requires a separate Tela installation, model weights, and FFmpeg. The documentation below is in Chinese.
+
+把本机的 [Tela](https://github.com/sfumato-ai/tela) 视频推理引擎接成 Toonflow 的本地媒体供应商。装上这个工具插件后，Toonflow 的 Agent 可以安装供应商、启动或停止 Tela 服务并检查状态；画布里的视频节点随即可以选到 **本地 Tela · MiniMax H3（Turbo8 / Ref2VA）**。
+
+## 它提供什么
+
+- **一个 Toonflow 媒体供应商：** 文件 `telaLocalH3.ts`，包含两个模型，生成时自动带原生音频。
+- **一个工具插件：** 包内自带上述供应商源码和本地兼容服务桥。安装工具不会自动改供应商；让 Agent 调用 `telaInstall` 才会把供应商安全地加进 Toonflow。
+- **服务管理：** `telaStart` 在后台启动本插件自带的本地兼容桥；桥把每个任务交给官方 `tela render` CLI 串行执行。`telaStop` 只停自己启动的桥及其当前任务，`telaStatus` 检查 Tela、模型、FFmpeg、端口、已有供应商和服务状态，`telaLogs` 读服务日志，`telaUninstall` 只卸载本插件添加的供应商文件。
+- **模型下载与管理：** `telaModels` 统一负责查询模型目录与下载任务、按当前配置补齐缺失模型、下载/暂停/继续/取消以及校验文件；`telaModelsStart` 单独启动模型中心后台。模型下载来自 ModelScope，也可以明确选择 HF 镜像。
+- **配套画布节点：** 仓库里的 `telaModelCenter.umd.js` 是可选安装的独立节点插件。装上后，在 Toonflow 画布添加「Tela 模型中心」，即可查看模型列表、占用空间、下载进度，并用按钮下载、暂停、继续、取消或校验文件。
+
+| 供应商里的模型 | 做什么 | 输入 |
+| --- | --- | --- |
+| **MiniMax H3 Turbo8（带原生音频）** | 文生视频、首帧/尾帧图生视频 | 提示词，可选一张首帧或尾帧图片 |
+| **MiniMax H3 Ref2VA Pika6（参考主体 · 原生音频）** | 参考人物、角色、场景或道具生视频 | 提示词和 1–16 张参考图片 |
+
+它不会修改 Toonflow 原有的 ComfyUI 供应商、模型、节点或别人的服务。
+
+## 适用环境与实测结果
+
+- Windows 11 + Toonflow 桌面端（2026-12-27 版本）。
+- Tela v0.6.1、RTX 5060 Ti 16GB。Tela 本体和模型是独立安装的，不随插件分发。
+- 实测配置：工具插件 v1.3.0 的本地兼容桥调用官方 `tela.exe render`；FL2VA INT8 DiT 或 Ref2VA INT8 DiT；NVFP4-AWQ 文本编码器 `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`；INT8 视频 VAE + FP32 音频 VAE；Spark 开启。v1.3.1 回填了两种模型的真实生成记录；v1.4.0 增加工具侧和画布侧的模型下载管理，不改变已有生成桥与供应商协议。v1.4.1 只更新画布节点 v1.0.2，把面板加宽到 460 像素并让标签与页脚换行。公开发布版 v1.4.2 和节点 v1.0.3 整理了作者信息、默认路径说明和公开文档，没有改动运行逻辑。
+- **FL2VA Turbo8：** `minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors` 用 `:1.0:fold`；Euler、CFG 1.0、8 步、shift 6/3、9 点 LightX2V LightTransfer knots。2026-12-28 经 Toonflow 视频节点真实生成成功：480p、16:9、4 秒，成片 864×480、24 fps、107 帧、4.458 秒，H.264 视频与 AAC 立体声音频。桥记录任务总耗时 68.1 秒；本次新进程冷加载 20.0 秒，CLI 渲染 67.7 秒，其中 DiT 35.4 秒、文本编码 5.2 秒、VAE 解码 4.6 秒、其余约 22.5 秒，峰值显存 13.41 GiB。旧版 `tela serve` 已加载且命中缓存时曾测得单条 157.3 秒；两套耗时口径不同，不直接当作同一基线的加速比。视频专用 Turbo LoRA 搭配原生音频、CFG 1.0 时 CLI 会提示音频可能欠佳；本条保留音轨且能播放，音频质量未做正式评测。
+- **Ref2VA Pika6：** `pika_h3_flex_ref2va_v1_bf16.safetensors` 用 `:1.0:fold`，适配 INT8 底座的融合计算；LCM、CFG 1.0、6 步、shift 12/3、Pika 7 点 knots `1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0`。2026-12-28 经 Toonflow 视频节点真实生成两次成功。第二次用 2 张参考图，480p、16:9、4 秒，成片 864×480、24 fps、107 帧、4.458 秒，H.264 视频与 AAC 立体声音频。官方 CLI 任务从启动到完成 65.1 秒，其中渲染 64.6 秒，模型冷加载就绪 8.7 秒，新提示词文本编码约 6 秒，日志显存峰值 13.43 GiB。第一次 57.0 秒是因为同一提示词命中缓存，不代表每条都这么快。以上是 RTX 5060 Ti 16GB 的单条样片，不是对所有提示词的性能承诺。
+- Tela 的 nvfp4a8 文本编码器只用于 RTX 50 / Blackwell；其他显卡可在设置里改 `int8`，但需要自己下载对应的 INT8 文本编码器，速度会明显更慢。
+
+## 前置准备
+
+1. 安装 **Tela v0.6.1** 或兼容版本。默认安装位置 `%LOCALAPPDATA%\tela` 下的 `app\bin\tela.exe`，也可自行解压。
+2. 准备 **模型根目录**。至少能找到这些文件，子目录名可保留 Tela 官方布局：
+
+   | 相对位置 | 文件 |
+   | --- | --- |
+   | `diffusion_models/` | `minimax_h3_fl2va_pruned_int8_convrot.safetensors`、`minimax_h3_ref2va_pruned_int8_convrot.safetensors` |
+   | `text_encoders/` | `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` 用于 RTX 50 系的 nvfp4a8，或 `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` 用于 int8 |
+   | `vae/` | `minimax_h3_video_vae_int8_convrot.safetensors`、`minimax_h3_audio_vae_fp32.safetensors` |
+   | `loras/` | `minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors` 或带 `_768p_` 的官方变体，以及 `pika_h3_flex_ref2va_v1_bf16.safetensors` |
+
+   也可以直接指向已经放好这些文件的任意模型根目录。缺少模型时，可以用工具插件新增的模型管理功能下载或校验；工具会先检查模型是否齐全，模型根目录选择错误时报错会列出缺失项。
+3. **FFmpeg 与 FFprobe**：Tela 需要它们在 PATH 中。插件会自动查找 PATH、`ffmpegDir` 配置和 Toonflow 自带的 `data\ffmpeg` 子目录；本机实测为 `<Toonflow 安装目录>\data\ffmpeg\win32-x64`。找到后桥只把它临时加进自己启动的进程环境，不修改系统 PATH。
+
+## 仓库结构
+
+| 路径 | 内容 |
+| --- | --- |
+| `package.json`, `plugin.json`, `src/` | Toonflow 工具插件源码与元数据 |
+| `build/telaForToonflow.tool.js` | 可安装的工具插件产物 |
+| `telaModelCenter/` | 独立的画布节点插件，含 Vue 源码、元数据和产物 |
+| `docs/verification.md` | 本机实测、视觉验收、边界和未测范围 |
+| `LICENSE` | 本仓库原创代码的 MIT 许可证 |
+
+## 安装与使用
+
+### 方式 A：使用预构建产物
+
+在 Toonflow 的插件/工具安装入口选择 `build/telaForToonflow.tool.js` 安装并启用；也支持通过 Agent 的开发工具安装 `.tool.js`。安装完成后点击插件的设置按钮检查路径。要使用画布面板，再安装 `telaModelCenter/build/telaModelCenter.umd.js`。
+
+### 方式 B：让 Toonflow 的 Agent 现场开发构建
+
+把本仓库放进任意 Toonflow 工作区的 `plugins/telaForToonflow/`。让 Agent 用 `developPlugin` 的 `build` 操作编译，请求里的 `target.directory` 填工作区、`args.action` 填 `build`、`args.path` 填 `plugins/telaForToonflow`；再 `install` 即可。`build` 失败时按报错调整源文件；更新同名插件要先提升 `package.json` 的 `version`。编译 `telaModelCenter/` 时用同一个 `build` 操作并把 `args.path` 指向节点插件目录。上传商店是可选的最后一步，由用户在 Toonflow 打开的预填表单里提交审核。
+
+### 配置
+
+打开工具设置，填这几项；留空的会按环境变量或常见位置自动找：
+
+| 配置 | 默认 | 说明 |
+| --- | --- | --- |
+| `telaExe` | 自动 | `tela.exe` 的完整路径。自动查 `PATH`、`TELA_EXE`、`%LOCALAPPDATA%\tela`。 |
+| `modelsDir` | 自动 | 模型根目录；自动查 `TELA_MODELS`、`~/.tela/models`、`%LOCALAPPDATA%\tela\models`。 |
+| `ffmpegDir` | 自动 | 同时含 `ffmpeg.exe` 和 `ffprobe.exe` 的目录；自动查 PATH 与 Toonflow 自带目录。 |
+| `port` | `18765` | 本地兼容桥仅监听 `127.0.0.1:<port>`。选 18765 是为了不和常见本地服务抢 8765。 |
+| `textQuant` | `nvfp4a8` | RTX 50 系实测用 `nvfp4a8`；其他卡可改 `int8` 或 `auto`。 |
+| `sparkEnabled` | `true` | 开启 Spark 稀疏注意力。 |
+
+### 让 Agent 做的四步
+
+对 Toonflow 的 Agent 说：“用 telaForToonflow 检查并安装 Tela 供应商，然后启动服务。” 它会依次：
+
+1. `telaStatus`：看缺什么。
+2. `telaInstall`：先检查模型与静态校验内置供应商源码，再通过 Toonflow 的媒体供应商接口添加或按 `revision` 更新 `telaLocalH3.ts`。
+3. `telaStart`：写入并后台启动本插件自带的本地兼容桥。桥的 `/readyz` 数秒内返回成功，此时只是接收任务的 HTTP 服务就绪；模型在每条任务开始后才加载。
+4. `telaStatus` 再确认 `ok: true`。
+
+然后在画布中给视频节点选择该供应商里的模型。桥默认按本机内存选择量化配置跑官方 CLI，每次任务独立加载 `model` 对应的 FL2VA 或 Ref2VA 底座，任务结束后释放进程；LoRA、采样器、步数和时间步在每次请求中完整设置，不继承上一个模型的调度。桥一次只跑一个视频任务，多个请求按顺序排队；它不反复使用 Tela `serve` 的内存缓存。
+
+**为什么不用 `tela serve`：** 本机 Tela v0.6.1 的 HTTP `serve` 在带参考图的请求上会在内部准入检查报 `cannot upgrade shared ledger gate`。插件不修改 Tela 本体，改用同样的官方 CLI 推理路径并按任务传完整参数，因此没有这个 HTTP 内部锁问题。代价是每条任务重新加载模型，连续生成不能复用已驻留显存和提示词缓存。
+
+两个模型都支持 4–15 秒整数、5 种画幅比例和 480p/768p。尺寸按短边命名：768p 的 16:9 是 1376×768，9:16 是 768×1376，1:1 是 768×768，4:3 是 1024×768，3:4 是 768×1024。480p 对应 864×480、480×864、480×480、640×480、480×640。Tela 会按 24 fps 把所选时长换算成最近的可用帧数，所以成片实际时长可能与输入秒数略有差异。
+
+### FL2VA 的用法
+
+- **文生视频**：选「文生」模式，只写提示词；模型仍会生成原生音频。
+- **首帧图生视频**：选「尾帧可选」模式，只上传首帧。
+- **单尾帧视频**：选「首帧可选」模式，只上传尾帧。
+- **首尾帧视频**：选上面任一可选模式，上传两张图，第一张是首帧、第二张是尾帧。
+
+FL2VA 不接受普通参考图片、参考视频或参考音频。需要按多张图片锁定人物或道具时改用下面的 Ref2VA。
+
+### Ref2VA 的用法
+
+1. 在视频节点的模型里选 **MiniMax H3 Ref2VA Pika6（参考主体 · 原生音频）**。模式只有图片参考一种，在 Toonflow 中显示为 `["imageReference:16"]` 这一数组模式；不要选首帧或尾帧模式。
+2. 把清晰的正面或多角度角色设定图、场景图、道具图接到视频节点的**参考图片**输入。按连接顺序，第 1 张是 `<Picture 1>`，第 2 张是 `<Picture 2>`，最多 16 张。若用 Agent 设置节点，先连接图片，再用 `node:setConfig` 把 `providerId` 设为 `telaLocalH3`、`modelId` 设为 `h3Ref2vaPika6`、`mode` 设为 `["imageReference:16"]`。
+3. 在提示词中直接写 `<Picture 1>` 等标记，说明每张图锁定什么。Tela 不识别 Toonflow 的 `{{ref N}}`，本适配会在请求前直接拒绝该写法。
+4. 建议写完整的 H3 六段式提示词，明确主体定义、保留程度、镜头动作、环境声和音乐。角色图适合锁定外观；如果只想借风格、光影或局部特征，写 `partially_preserved` 或 `attribute_transfer`，不要一律写 `fully_preserved`。同一个主体需要多个角度时，可以指定参考图对应同一角色的不同视角，并说明各自补充什么。详细模板和骨架见工具内嵌的供应商说明。
+
+Ref2VA 当前只适配图片参考，不接受首帧、尾帧、参考视频、参考音频、额外 `other` 参数或关闭音频。请求前会检查图片数量和大小，每张上限 32MB，支持 PNG、JPEG、WebP。
+
+## 模型中心节点
+
+插件设置页适合填路径和端口；经常要看的模型状态与下载操作放在画布上的「Tela 模型中心」节点里。
+
+![Tela 模型中心在实际窗口中的显示效果](telaModelCenter/verified-wide.png)
+
+### 安装
+
+1. 先安装工具插件 `telaForToonflow.tool.js`，并在它的设置里确认 `modelsDir`。
+2. 在 Toonflow 的节点插件安装入口选择 `telaModelCenter/build/telaModelCenter.umd.js`。它和工具插件是两个独立文件，节点不能单独下载模型，需要工具插件提供后台。
+3. 在画布添加节点时选择「Tela 模型中心」。节点没有输入输出端口，不参与视频生成，只负责显示和管理。
+
+### 使用
+
+- 第一次打开时如果提示后台尚未启动，让 Toonflow 的 Agent 调用 `telaModels`，`action` 填 `start`；也可以在设置工具的地方点击刷新按钮重新检测。
+- 节点会显示 7 项必需模型是否就绪、模型根目录所在磁盘的剩余空间、FL2VA / Ref2VA / 文本 / 可选备用分组，以及每项的安装状态、大小和文件名。
+- 节点 v1.0.2 的面板宽 460 像素，完整文件名、状态和按钮使用整行空间；分组标签或页脚放不下时自动换行。
+- 对未安装模型点「下载」，默认从 ModelScope 拉取；工具侧 `telaModels` 的 `download` 还支持 `source: "hfmirror"`。文件先写入同目录 `.part`，完整收到后再校验 SHA-256 并转正。
+- 下载中可以「暂停」「继续」或「取消」。暂停和继续保留下载断点，取消会删除这次未完成的 `.part` 文件；已经安装好的模型不会受取消影响。
+- 「校验文件」会读取整份权重并核对大小与 SHA-256，体积大的模型需要一些时间。绿色只表示模型已安装就绪；做过校验的模型会额外显示校验通过。
+- 需要让 Agent 一次补齐当前配置缺少的必需模型时，用 `telaModels` 且 `action: "missing"`。只想看状态用 `action: "status"`，停止后台用 `action: "stop"`，停止会保留下载断点。
+
+模型后台只监听本机 `127.0.0.1:18766`，使用模型根目录下的默认位置。节点界面固定连接这个默认端口；如果修改了工具设置里的 `modelPort`，节点不会跟随。模型中心状态和任务记录保存在 `~/.telaForToonflow/model-service-state.json`，后台日志是同目录下的 `model-service.log`。
+
+「文本编码器 · INT8」是可选的备用项。RTX 5060 Ti 本机用 NVFP4-AWQ 文本编码器，不需要下载它；只有把工具设置里的 `textQuant` 改成 `int8` 或使用其他没有 NVFP4 支持的显卡时才需要。下载会占用网络和磁盘，开始前看清界面显示的可用空间。
+
+## 分发说明
+
+- 构建产物是单个自包含的 `telaForToonflow.tool.js`：里面嵌了工具代码、交互说明和 Tela 供应商源码模板，但不含 Tela 可执行文件、模型或 FFmpeg。使用者需要自己准备 Tela 和模型。
+- 对方安装后，在他的 Toonflow 里点开该工具的设置填上自己的路径，再让 Agent 跑 `telaInstall`、`telaStart` 即可。供应商会写进他自己的 Toonflow 数据目录，不会影响发布者。
+- 要扩大分享范围，可以用 Toonflow 的 `developPlugin` 的 `upload` 操作打开官方插件市场的预填表单，由登录账号的所有者补截图并提交审核；插件作者无法代你提交或保证通过审核。本文件没有替你上传或提交。
+- 更新时请提高 `package.json` 的 `version`；工具插件元数据里的版本会随构建嵌入。`telaInstall` 比较供应商源码哈希，只有服务地址或模板变化时才更新已有供应商。
+
+## 卸载与恢复
+
+1. `telaStop`：结束本插件启动的本地服务桥及其当前 Tela CLI 任务。它先请求桥的关闭端点，让桥结束自己的子进程并退出；端点不可用时才按 `~/.telaForToonflow/server.json` 的 PID 兜底。不会结束别的 Tela 或 workbench。
+2. `telaUninstall`：只删除 Toonflow 里的 `telaLocalH3.ts` 供应商文件；原有 `comfyLocalMinimaxH3.ts` 等完全不动。
+3. 在 Toonflow 的工具管理里禁用或卸载 `telaForToonflow`。
+
+注意：如果只卸载工具而忘记执行 `telaUninstall`，已安装的供应商会留在 Toonflow 里，但服务可能已停；如果只 `telaUninstall` 而没 `telaStop`，本地服务桥和当前生成的 Tela 子进程会继续运行，直到你停止它或关机。
+
+## 排错
+
+| 现象 | 处理 |
+| --- | --- |
+| `telaStatus` 说找不到可执行文件 | 在设置里填 `telaExe` 的完整路径；不要填命令名。 |
+| 缺少模型文件 | 看 `models.files` 和 `models.missing`，确认 `modelsDir` 选的是含四个子目录的根，而不是 `diffusion_models` 本身。FL2VA 与 Ref2VA 需要各自底座，Pika LoRA 文件名也要匹配。按当前 `textQuant` 可在「Tela 模型中心」或 `telaModels` 下载缺失项；`textInt8` 只在确实使用 INT8 文本编码器时需要。 |
+| 找不到 FFmpeg | 填含 `ffmpeg.exe` 与 `ffprobe.exe` 的目录；Tela 需要两个都在。 |
+| 服务桥启动后退出 | 调 `telaLogs` 看末尾；常见是端口被占、Tela 路径错或配置无法解析。桥就绪不代表模型已加载，首个任务是否成功要看任务状态和日志里的 `dit_load`、错误尾行。 |
+| 端口 `18765` 被占 | 换一个端口。若是本插件上次遗留的进程，先 `telaStop` 再 `telaStart`。若端口被独立启动的 Tela `serve` 占用，桥会报告端口被占，不会接管那个实例。 |
+| 生成很久没完成 | 先用 `telaStatus`、`telaLogs` 或桥的 `/health` 看是否有任务在跑。每条任务都会重新冷加载模型；FL2VA 768p、5 秒旧版已加载样片约 157 秒，Ref2VA 4 秒 480p 的两次完整桥任务约 57 秒和 65 秒。更高分辨率、更长时长或排队会更久，不要重复点生成。请求超时 90 分钟；取消可调用 `DELETE /v1/videos/{id}`，桥会结束对应 CLI 子进程。Toonflow 可能把取消显示为任务失败。 |
+| 生成报 Tela 拒绝，HTTP 4xx 或任务失败 | 看错误和 `telaLogs`。常见是量化或模型在当前显卡不支持、LoRA 与底座不匹配、输入参数有问题。CLI 的 `warning` 不等于失败；例如视频专用 Turbo LoRA 搭配原生音频在 CFG 1.0 时会提示音频可能欠佳，是否可接受要看成片。 |
+| 提示词引用报错 | FL2VA 首尾帧用节点的首帧/尾帧模式。Ref2VA 把图片接到参考图片输入，提示词用 `<Picture N>`，不要用 `{{ref N}}`。 |
+| 更新后设置还是旧的 | 工具设置是 Toonflow 里保存的配置；先确认 `telaStatus.config` 的端口等确实变了，停旧服务再启动。 |
+
+## 技术边界与安全
+
+- 供应商只调用本机回环 `http://127.0.0.1:18765`。提示词、参考图和成片只交给本机桥和本机官方 Tela CLI，不向任何第三方上传；Tela 本身是本地推理程序。
+- 供应商运行在 Toonflow 的受限媒体供应商 VM 中，没有文件系统或子进程权限；图片通过 Toonflow 传入的请求素材读取，再以 data URI 提交给桥。最多 16 张参考图片；桥的当前任务成片和素材接口与 Tela HTTP 返回结构兼容，Toonflow 照常取回成片。
+- 工具插件在 Toonflow 服务端以可信代码运行，会写入并启动 `~/.telaForToonflow/tela-cli-bridge.mjs`，按你的配置启动或结束本地桥及 `tela.exe` 子进程，并读写 `~/.telaForToonflow/` 的 `server.json`、`tela-server.log`、`work/`。参考图、提示词文本和输出成片会暂存在 `work/jobs/<任务ID>/`，不会自动清理；分享日志或工作目录前请自行检查是否含素材。请只安装来源可信的 `.tool.js`。
+- Tela 的许可是 BUSL-1.1，每个版本发布 4 年后转 Apache-2.0；小规模或非生产通常免费，大规模商业生产、白标或托管竞品 API 可能需商业许可，以 Tela 仓库为准。H3 模型权重有各自许可。分享本插件不等于分发或转授 Tela 本体或模型的许可，请对方按 Tela 官方文档自行安装。
+- 本插件适配两种配置：FL2VA INT8 加 8 步 Turbo LoRA，以及 Ref2VA INT8 加 Pika flex LoRA 的图片参考。不提供参考视频、参考音频、水印开关、分段多镜头、二采或任意其他 LoRA 配置。Pika 使用适合 INT8 的 `fold` 融合，不使用 `branch`。
+
+## 参与开发与许可证
+
+- 只有你拥有明确授权的内容和素材才用于测试；不要把私人提示词、参考图、成片或本机日志提交到 Issue。
+- 提交代码前请先在实际 Toonflow 与 Tela 环境中验证；本项目目前没有跨平台的自动化 GPU 测试。验证范围可参考 `docs/verification.md`。
+- 本仓库原创的插件与节点代码采用 [MIT License](LICENSE)。上游 Tela、Toonflow、MiniMax H3、模型权重和示例中提及的第三方名称受各自条款约束；本仓库不重分发它们的二进制或权重。本项目与这些上游项目的维护者没有隶属或官方背书关系。

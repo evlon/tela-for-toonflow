@@ -1,0 +1,512 @@
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+import { createHash } from "node:crypto";
+
+const serviceVersion = "1.0.0";
+const port = Number(process.env.TELA_MODEL_PORT || 18766);
+const runtimeDir = path.resolve(process.env.TELA_FOR_TOONFLOW_HOME || path.join(os.homedir(), ".telaForToonflow"));
+fs.mkdirSync(runtimeDir, { recursive: true });
+const statePath = path.join(runtimeDir, "model-service-state.json");
+let modelsDir = path.resolve(process.env.TELA_MODELS || path.join(os.homedir(), ".tela", "models"));
+let textQuant = process.env.TELA_TEXT_QUANT || "nvfp4a8";
+if (!["nvfp4a8", "int8", "auto"].includes(textQuant)) textQuant = "nvfp4a8";
+const clientHeader = "x-tela-model-client";
+const maxConnections = 2;
+
+const catalog = [
+  { id: "fl2vInt8", name: "FL2VA 主模型 · INT8", role: "视频主模型", folder: "diffusion_models", filename: "minimax_h3_fl2va_pruned_int8_convrot.safetensors", bytes: 20970379616, sha256: "e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a", groups: ["all", "fl2v"], description: "文生视频 / 首尾帧生成。8 步 Turbo，适合 768p 与 480p。", optional: false },
+  { id: "ref2vInt8", name: "Ref2VA 主模型 · INT8", role: "参考主体模型", folder: "diffusion_models", filename: "minimax_h3_ref2va_pruned_int8_convrot.safetensors", bytes: 20970379616, sha256: "9255f52b6677845ad238f20dfaafa94727053694127ab7f255c048f0f9365779", groups: ["all", "ref2va"], description: "最多 16 张参考图：锁定角色、场景或道具外观。配 Pika6 LoRA。", optional: false },
+  { id: "textNvfp4", name: "文本编码器 · NVFP4-AWQ", role: "文本编码器", folder: "text_encoders", filename: "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", bytes: 15687142551, sha256: "35a88d51044231fe332301d7a62aa81e3f2cba62febeb446e2c1e3e0ef76f2c6", groups: ["all", "text"], description: "Blackwell 稀疏加速版本。当前 nvfp4a8 / auto 配置使用它。", optional: false },
+  { id: "textInt8", name: "文本编码器 · INT8", role: "文本编码器", folder: "text_encoders", filename: "qwen3vl_32b_minimax_h3_int8_convrot.safetensors", bytes: 27141342152, sha256: "bc2ced0fbea64757fa9acddccfc0b3f4819d1dcf1da6c124d690d368be283923", groups: ["all", "text"], description: "可选的 INT8 文本编码器。只有把插件 textQuant 改为 int8 才需要。", optional: true },
+  { id: "videoVae", name: "视频 VAE · INT8", role: "公共组件", folder: "vae", filename: "minimax_h3_video_vae_int8_convrot.safetensors", bytes: 2811065184, sha256: "52a2c8c73583c86e4f41cdcce3a6ad0ea562987bc0bf3d60a0cef5f5c8e60c0e", groups: ["all", "fl2v", "ref2va"], description: "把视频潜变量解码成画面。FL2VA 与 Ref2VA 共用。", optional: false },
+  { id: "audioVae", name: "音频 VAE · FP32", role: "公共组件", folder: "vae", filename: "minimax_h3_audio_vae_fp32.safetensors", bytes: 605254808, sha256: "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48", groups: ["all", "fl2v", "ref2va"], description: "把模型生成的原生语音、环境声解码成音轨。共用。", optional: false },
+  { id: "turbo8Fl2v", name: "FL2VA 8 步 Turbo LoRA", role: "FL2VA 加速", folder: "loras", filename: "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors", bytes: 1956193000, sha256: "2339acdf19bfe123f46b971ea35d367a84adb85de43627e1eceafa5a5b2b111e", groups: ["all", "fl2v"], description: "FL2VA 的官方 8 步蒸馏 LoRA，插件会自动以 fold 方式加载。", optional: false },
+  { id: "pikaRef2v", name: "Pika6 Ref2VA LoRA", role: "Ref2VA 加速", folder: "loras", filename: "pika_h3_flex_ref2va_v1_bf16.safetensors", bytes: 1956172304, sha256: "de3745ceb7d8d5c20898dd8fa3a05f1c0b00089ccd55297b2a8bab95c766b0e0", groups: ["all", "ref2va"], description: "Ref2VA 的 6 步采样 LoRA。已实测同时参考主角与道具。", optional: false }
+];
+const categories = [
+  { id: "all", label: "全部" },
+  { id: "fl2v", label: "FL2VA" },
+  { id: "ref2va", label: "Ref2VA" },
+  { id: "text", label: "文本编码器" }
+];
+const sources = {
+  modelscope: { label: "ModelScope", url: (item) => "https://modelscope.cn/models/Comfy-Org/MiniMax-H3/resolve/master/" + item.folder + "/" + item.filename },
+  hfmirror: { label: "HF-Mirror", url: (item) => "https://hf-mirror.com/Comfy-Org/MiniMax-H3/resolve/main/" + item.folder + "/" + item.filename + "?download=true" }
+};
+const tasks = [];
+const verified = {};
+const activeRuns = new Map();
+let stopping = false;
+let saveTimer = null;
+
+function log(...args) { console.log(new Date().toISOString(), ...args); }
+function itemById(id) { return catalog.find((item) => item.id === id); }
+function taskById(id) { return tasks.find((task) => task.id === id); }
+function targetPath(item) { return path.join(modelsDir, item.folder, item.filename); }
+function partPath(item) { return targetPath(item) + ".part"; }
+function currentTextId() { return textQuant === "int8" ? "textInt8" : "textNvfp4"; }
+function requiredIds() { return ["fl2vInt8", "ref2vInt8", currentTextId(), "videoVae", "audioVae", "turbo8Fl2v", "pikaRef2v"]; }
+function isActive(task) { return ["queued", "downloading", "verifying"].includes(task.status); }
+function publicTask(task) {
+  const copy = { ...task };
+  if (copy.totalBytes > 0 && copy.downloadedBytes > 0) copy.progress = Math.max(0, Math.min(100, copy.downloadedBytes / copy.totalBytes * 100));
+  else copy.progress = 0;
+  if (copy.status === "downloading" && copy.speedBps > 0) copy.etaSeconds = Math.max(0, Math.round((copy.totalBytes - copy.downloadedBytes) / copy.speedBps));
+  else copy.etaSeconds = null;
+  return copy;
+}
+function persist() {
+  try {
+    const temporary = statePath + ".tmp";
+    fs.writeFileSync(temporary, JSON.stringify({ version: 1, tasks, verified }, null, 2), "utf8");
+    fs.renameSync(temporary, statePath);
+  } catch (error) { log("状态保存失败", error.message); }
+}
+function schedulePersist() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => { saveTimer = null; persist(); }, 1500);
+  if (saveTimer.unref) saveTimer.unref();
+}
+function loadState() {
+  try {
+    if (!fs.existsSync(statePath)) return;
+    const saved = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    if (Array.isArray(saved.tasks)) {
+      for (const task of saved.tasks) {
+        if (!task || typeof task.id !== "string" || !itemById(task.itemId)) continue;
+        if (["queued", "downloading"].includes(task.status)) { task.status = "paused"; task.resumeHint = "服务重启前未下载完，进度已保留"; }
+        if (task.status === "verifying") { task.status = "failed"; task.error = "服务重启，校验未完成，请重试"; }
+        task.speedBps = 0;
+        task.etaSeconds = null;
+        tasks.push(task);
+      }
+    }
+    if (saved.verified && typeof saved.verified === "object") Object.assign(verified, saved.verified);
+  } catch (error) { log("读取历史任务失败", error.message); }
+}
+function fileInfo(file) {
+  try { const info = fs.statSync(file); return info.isFile() ? { exists: true, bytes: info.size } : { exists: true, bytes: 0 }; }
+  catch { return { exists: false, bytes: 0 }; }
+}
+function latestDownloadTask(itemId) {
+  let found = null;
+  for (const task of tasks) {
+    if (task.kind === "download" && task.itemId === itemId) { if (!found || String(task.updatedAt) > String(found.updatedAt)) found = task; }
+  }
+  return found;
+}
+function latestTask(itemId) {
+  let found = null;
+  for (const task of tasks) { if (task.itemId === itemId && (!found || String(task.updatedAt) > String(found.updatedAt))) found = task; }
+  return found;
+}
+function mergedItem(item) {
+  const target = targetPath(item);
+  const part = partPath(item);
+  const finalInfo = fileInfo(target);
+  const partInfo = fileInfo(part);
+  const task = latestDownloadTask(item.id);
+  const activeTask = tasks.find((entry) => entry.itemId === item.id && isActive(entry));
+  const installed = finalInfo.exists && finalInfo.bytes === item.bytes;
+  let state = "missing";
+  if (installed) state = verified[item.id] === item.sha256 ? "verified" : "installed";
+  else if (finalInfo.exists) state = "invalid";
+  else if (activeTask) state = activeTask.status === "queued" ? "queued" : activeTask.kind === "verify" ? "verifying" : activeTask.status;
+  else if (task && ["paused", "failed"].includes(task.status) && partInfo.exists) state = task.status;
+  else if (partInfo.exists) state = "partial";
+  return { ...item, installed, verified: installed && verified[item.id] === item.sha256, state, required: requiredIds().includes(item.id), target, finalBytes: finalInfo.bytes, partialBytes: partInfo.bytes, task: activeTask ? publicTask(activeTask) : task ? publicTask(task) : null, sources: Object.entries(sources).map(([id, entry]) => ({ id, label: entry.label })) };
+}
+function diskInfo() {
+  try {
+    const info = fs.statfsSync(modelsDir);
+    return { freeBytes: Number(info.bavail) * Number(info.bsize || info.bavsize), totalBytes: Number(info.blocks) * Number(info.bsize || info.bavsize) };
+  } catch { return null; }
+}
+function statusPayload() {
+  const merged = catalog.map(mergedItem);
+  const required = requiredIds();
+  const requiredItems = merged.filter((item) => required.includes(item.id));
+  return {
+    service: "telaModelCenter", version: serviceVersion, pid: process.pid, startedAt,
+    modelsDir, textQuant, currentTextId: currentTextId(), requiredIds: required, categories,
+    items: merged, tasks: tasks.map(publicTask), disk: diskInfo(), updatedAt: Date.now(),
+    counts: {
+      total: merged.length, installed: merged.filter((item) => item.installed).length, verified: merged.filter((item) => item.verified).length,
+      missing: merged.filter((item) => !item.installed && !["queued", "downloading", "verifying", "paused", "failed"].includes(item.state)).length,
+      requiredMissing: requiredItems.filter((item) => !item.installed).length, requiredInstalled: requiredItems.filter((item) => item.installed).length
+    }
+  };
+}
+function createDownloadTask(item, source, resumed = false) {
+  const now = Date.now();
+  let task = tasks.find((entry) => entry.kind === "download" && entry.itemId === item.id);
+  if (!task) {
+    task = { id: "download-" + item.id, kind: "download", itemId: item.id, target: targetPath(item), source, status: "queued", totalBytes: item.bytes, downloadedBytes: fileInfo(partPath(item)).bytes, speedBps: 0, etaSeconds: null, createdAt: now, updatedAt: now, error: null };
+    tasks.push(task);
+  } else {
+    task.source = source || task.source || "modelscope";
+    task.target = targetPath(item);
+    task.totalBytes = item.bytes;
+    task.downloadedBytes = fileInfo(partPath(item)).bytes;
+    task.status = "queued";
+    task.error = null;
+    task.resumeHint = resumed ? "已继续下载" : null;
+    task.updatedAt = now;
+    task.completedAt = null;
+    task.sha256 = null;
+  }
+  if (!sources[task.source]) task.source = "modelscope";
+  persist();
+  return task;
+}
+function startDownload(itemId, source = "modelscope") {
+  const item = itemById(itemId);
+  if (!item) throw httpError(404, "没有这个模型：" + itemId);
+  if (!sources[source]) throw httpError(400, "未知下载源：" + source);
+  if (stopping) throw httpError(503, "模型服务正在关闭");
+  const finalInfo = fileInfo(targetPath(item));
+  if (finalInfo.exists) {
+    if (finalInfo.bytes === item.bytes) throw httpError(409, "模型已经安装，无需重复下载");
+    throw httpError(409, "目标位置已有大小异常的文件，请先手动处理：" + targetPath(item));
+  }
+  const existing = tasks.find((entry) => entry.itemId === itemId && isActive(entry));
+  if (existing) return existing;
+  const old = tasks.find((entry) => entry.kind === "download" && entry.itemId === itemId);
+  const task = createDownloadTask(item, source, Boolean(old && ["paused", "failed"].includes(old.status)));
+  pump();
+  return task;
+}
+function startMissing(source = "modelscope") {
+  if (!sources[source]) throw httpError(400, "未知下载源：" + source);
+  const started = [];
+  for (const id of requiredIds()) {
+    const item = itemById(id);
+    const info = fileInfo(targetPath(item));
+    if (info.exists && info.bytes === item.bytes) continue;
+    if (info.exists) continue;
+    if (tasks.some((task) => task.itemId === id && isActive(task))) continue;
+    const old = tasks.find((entry) => entry.kind === "download" && entry.itemId === id);
+    if (old && old.status === "paused") continue;
+    try { started.push(startDownload(id, source)); } catch (error) { log("创建下载失败", id, error.message); }
+  }
+  return started;
+}
+function pump() {
+  if (stopping) return;
+  let running = 0;
+  for (const task of tasks) if (task.kind === "download" && task.status === "downloading") running++;
+  for (const task of tasks) {
+    if (running >= maxConnections) break;
+    if (task.kind !== "download" || task.status !== "queued") continue;
+    const item = itemById(task.itemId);
+    if (!item) continue;
+    task.status = "downloading";
+    task.updatedAt = Date.now();
+    running++;
+    runDownload(task, item).catch((error) => log("下载线程异常", task.id, error.stack || error.message));
+  }
+  persist();
+}
+function httpError(status, message) { const error = new Error(message); error.status = status; return error; }
+function parseRange(header) { const match = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(String(header || "").trim()); return match ? { start: Number(match[1]), end: Number(match[2]), total: match[3] === "*" ? null : Number(match[3]) } : null; }
+async function runDownload(task, item) {
+  const controller = new AbortController();
+  activeRuns.set(task.id, controller);
+  const part = partPath(item);
+  let handle = null;
+  let lastAt = Date.now();
+  let lastBytes = task.downloadedBytes;
+  try {
+    fs.mkdirSync(path.dirname(part), { recursive: true });
+    const partInfo = fileInfo(part);
+    if (partInfo.bytes > item.bytes) throw new Error("断点文件比官方大小更大，已停止，请取消后重试");
+    let offset = partInfo.bytes;
+    task.downloadedBytes = offset;
+    task.totalBytes = item.bytes;
+    task.speedBps = 0;
+    const url = sources[task.source].url(item);
+    const headers = { "User-Agent": "tela-for-toonflow-model-center/1.0", "Accept-Encoding": "identity" };
+    if (offset > 0) headers.Range = "bytes=" + offset + "-";
+    const response = await fetch(url, { headers, redirect: "follow", signal: controller.signal });
+    if (![200, 206].includes(response.status) || !response.body) throw new Error("下载源返回 HTTP " + response.status);
+    let total;
+    if (response.status === 206) {
+      const range = parseRange(response.headers.get("content-range"));
+      if (!range || range.start !== offset) throw new Error("下载源返回的断点范围不正确：" + response.headers.get("content-range"));
+      total = range.total;
+    } else {
+      if (offset > 0) throw new Error("下载源未按断点续传请求返回，请稍后重试或切换下载源");
+      total = Number(response.headers.get("content-length"));
+      if (response.headers.get("content-encoding") && response.headers.get("content-encoding") !== "identity") throw new Error("下载源启用了压缩传输，无法校验断点，请切换下载源");
+    }
+    if (!Number.isFinite(total) || total !== item.bytes) throw new Error("远程文件大小 " + total + " 与官方目录 " + item.bytes + " 不符，已拒绝写入");
+    task.sourceTotalBytes = total;
+    task.status = "downloading";
+    task.updatedAt = Date.now();
+    handle = await fs.promises.open(part, "a");
+    let received = 0;
+    const reader = response.body.getReader();
+    while (true) {
+      if (task.status !== "downloading" || stopping) break;
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      const bytes = Buffer.from(chunk.value);
+      if (!bytes.length) continue;
+      if (offset + received + bytes.length > total) { try { await reader.cancel(); } catch {} throw new Error("下载源返回的数据超过声明大小，已停止"); }
+      await handle.write(bytes, 0, bytes.length);
+      received += bytes.length;
+      task.downloadedBytes = offset + received;
+      task.updatedAt = Date.now();
+      const now = Date.now();
+      if (now - lastAt >= 750) {
+        const instant = (task.downloadedBytes - lastBytes) * 1000 / (now - lastAt);
+        task.speedBps = task.speedBps > 0 ? task.speedBps * 0.65 + instant * 0.35 : instant;
+        lastAt = now;
+        lastBytes = task.downloadedBytes;
+        schedulePersist();
+      }
+    }
+    if (task.status !== "downloading") return;
+    await handle.close(); handle = null;
+    if (task.downloadedBytes !== total) throw new Error("连接提前结束，已保存 " + task.downloadedBytes + " 字节，可继续续传");
+    task.status = "verifying";
+    task.phaseLabel = "下载完成，正在校验 SHA-256";
+    task.speedBps = 0;
+    task.updatedAt = Date.now();
+    const digest = await hashFile(part, () => {
+      task.phaseLabel = "正在校验 SHA-256";
+      task.updatedAt = Date.now();
+    });
+    if (digest !== item.sha256) {
+      fs.rmSync(part, { force: true });
+      throw new Error("SHA-256 与官方文件不一致，损坏的缓存已清除，请重新下载");
+    }
+    if (fileInfo(targetPath(item)).exists) throw new Error("目标文件在下载期间出现，已保留校验通过的缓存，请手工核对：" + part);
+    fs.renameSync(part, targetPath(item));
+    verified[item.id] = digest;
+    task.status = "completed";
+    task.downloadedBytes = total;
+    task.sha256 = digest;
+    task.completedAt = Date.now();
+    task.updatedAt = Date.now();
+    task.error = null;
+    delete task.phaseLabel;
+    log("下载完成并校验", item.id, digest);
+  } catch (error) {
+    if (handle) { try { await handle.close(); } catch {} }
+    if (task.status === "paused" || task.status === "cancelled") { /* 用户操作，不记失败 */ }
+    else {
+      task.status = "failed";
+      task.error = error.name === "AbortError" ? "下载连接中断，可继续续传" : (error.message || String(error));
+      task.updatedAt = Date.now();
+      task.speedBps = 0;
+      log("下载失败", item.id, task.error);
+    }
+  } finally {
+    activeRuns.delete(task.id);
+    persist();
+    if (!stopping) pump();
+  }
+}
+async function hashFile(file, onChunk) {
+  const hash = createHash("sha256");
+  const stream = fs.createReadStream(file, { highWaterMark: 4 * 1024 * 1024 });
+  let bytes = 0;
+  for await (const chunk of stream) { hash.update(chunk); bytes += chunk.length; if (onChunk) onChunk(bytes); }
+  if (bytes !== fileInfo(file).bytes) throw new Error("文件读取长度变化，请重试校验");
+  return hash.digest("hex");
+}
+function pauseDownload(id) {
+  const task = taskById(id);
+  if (!task || task.kind !== "download") throw httpError(404, "没有这个下载任务");
+  if (!["queued", "downloading"].includes(task.status)) throw httpError(409, "当前任务不能暂停");
+  task.status = "paused";
+  task.resumeHint = "已暂停，进度保留";
+  task.updatedAt = Date.now();
+  task.speedBps = 0;
+  const controller = activeRuns.get(id);
+  if (controller) controller.abort();
+  persist();
+  return task;
+}
+function resumeDownload(id) {
+  const task = taskById(id);
+  if (!task || task.kind !== "download") throw httpError(404, "没有这个下载任务");
+  if (!["paused", "failed"].includes(task.status)) throw httpError(409, "当前任务不需要继续");
+  const item = itemById(task.itemId);
+  if (fileInfo(targetPath(item)).exists) throw httpError(409, "目标位置已有文件，请核对后再试");
+  task.status = "queued";
+  task.error = null;
+  task.resumeHint = "正在继续下载";
+  task.updatedAt = Date.now();
+  persist();
+  pump();
+  return task;
+}
+async function cancelDownload(id) {
+  const task = taskById(id);
+  if (!task || task.kind !== "download") throw httpError(404, "没有这个下载任务");
+  if (!["queued", "downloading", "paused", "failed"].includes(task.status)) throw httpError(409, "当前任务不能取消");
+  task.status = "cancelled";
+  task.error = null;
+  task.resumeHint = "已取消并清除未完成缓存";
+  task.speedBps = 0;
+  task.updatedAt = Date.now();
+  const controller = activeRuns.get(id);
+  if (controller) controller.abort();
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  const item = itemById(task.itemId);
+  try { fs.rmSync(partPath(item), { force: true }); } catch (error) { log("清理缓存失败", error.message); }
+  persist();
+  return task;
+}
+function dismissTask(id) {
+  const index = tasks.findIndex((task) => task.id === id);
+  if (index < 0) throw httpError(404, "没有这个任务");
+  const task = tasks[index];
+  if (isActive(task)) throw httpError(409, "任务还在运行，请先暂停或取消");
+  if (task.kind === "download" && ["paused", "failed", "cancelled"].includes(task.status)) {
+    const item = itemById(task.itemId);
+    try { fs.rmSync(partPath(item), { force: true }); } catch {}
+  }
+  tasks.splice(index, 1);
+  persist();
+  return task;
+}
+async function startVerify(itemId) {
+  const item = itemById(itemId);
+  if (!item) throw httpError(404, "没有这个模型：" + itemId);
+  const target = targetPath(item);
+  const info = fileInfo(target);
+  if (!info.exists || info.bytes !== item.bytes) throw httpError(409, "文件尚未完整安装，不能校验");
+  const existing = tasks.find((task) => task.kind === "verify" && task.itemId === itemId && isActive(task));
+  if (existing) return existing;
+  const now = Date.now();
+  const task = { id: "verify-" + itemId + "-" + now.toString(36), kind: "verify", itemId, target, status: "verifying", totalBytes: item.bytes, downloadedBytes: 0, speedBps: 0, etaSeconds: null, createdAt: now, updatedAt: now, error: null };
+  tasks.push(task);
+  persist();
+  void verifyExisting(task, item).catch((error) => log("校验失败", itemId, error.stack || error.message));
+  return task;
+}
+async function verifyExisting(task, item) {
+  let lastAt = Date.now();
+  let lastBytes = 0;
+  let lastSave = 0;
+  try {
+    await new Promise((resolve, reject) => {
+      const hash = createHash("sha256");
+      const stream = fs.createReadStream(targetPath(item), { highWaterMark: 4 * 1024 * 1024 });
+      stream.on("data", (chunk) => {
+        hash.update(chunk);
+        task.downloadedBytes += chunk.length;
+        const now = Date.now();
+        if (now - lastAt >= 750) { const instant = (task.downloadedBytes - lastBytes) * 1000 / (now - lastAt); task.speedBps = task.speedBps > 0 ? task.speedBps * 0.65 + instant * 0.35 : instant; lastAt = now; lastBytes = task.downloadedBytes; task.updatedAt = now; }
+        if (now - lastSave > 5000) { lastSave = now; schedulePersist(); }
+      });
+      stream.on("error", reject);
+      stream.on("end", () => { const digest = hash.digest("hex"); if (digest === item.sha256) resolve(digest); else reject(new Error("SHA-256 不匹配，文件与官方版本不一致")); });
+    });
+    verified[item.id] = item.sha256;
+    task.status = "completed";
+    task.sha256 = item.sha256;
+    task.downloadedBytes = item.bytes;
+    task.completedAt = Date.now();
+    task.updatedAt = Date.now();
+    task.error = null;
+    log("已校验", item.id, item.sha256);
+  } catch (error) {
+    task.status = "failed";
+    task.error = error.message || String(error);
+    task.updatedAt = Date.now();
+    task.speedBps = 0;
+    delete verified[item.id];
+  }
+  persist();
+}
+async function updateConfig(body) {
+  if (body.textQuant && ["nvfp4a8", "int8", "auto"].includes(body.textQuant)) textQuant = body.textQuant;
+  if (body.modelsDir && typeof body.modelsDir === "string") {
+    const next = path.resolve(body.modelsDir);
+    if (next !== modelsDir) {
+      if (tasks.some(isActive)) throw httpError(409, "有下载任务正在运行，暂时不能切换模型目录");
+      modelsDir = next;
+    }
+  }
+  fs.mkdirSync(modelsDir, { recursive: true });
+  return statusPayload();
+}
+let startedAt = new Date().toISOString();
+function json(res, status, body) {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" });
+  res.end(payload);
+}
+async function readBody(req) {
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of req) { length += chunk.length; if (length > 1024 * 1024) throw httpError(413, "请求体过大"); chunks.push(chunk); }
+  if (!chunks.length) return {};
+  try { const value = JSON.parse(Buffer.concat(chunks).toString("utf8")); if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("not object"); return value; }
+  catch { throw httpError(400, "请求体必须是 JSON 对象"); }
+}
+async function handle(req, res) {
+  if (req.method === "OPTIONS") { res.writeHead(204, { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS", "Access-Control-Allow-Headers": "content-type,x-tela-model-client", "Access-Control-Max-Age": "600" }); res.end(); return; }
+  if (req.headers[clientHeader] !== "v1") throw httpError(403, "缺少 Tela 模型中心客户端标识");
+  const url = new URL(req.url, "http://127.0.0.1");
+  const route = url.pathname;
+  if (req.method === "GET" && route === "/api/status") { json(res, 200, { ok: true, ...statusPayload() }); return; }
+  if (req.method === "GET" && route === "/api/health") { json(res, 200, { ok: true, service: "telaModelCenter", version: serviceVersion, pid: process.pid }); return; }
+  if (req.method === "PUT" && route === "/api/config") { const body = await readBody(req); json(res, 200, { ok: true, ...await updateConfig(body) }); return; }
+  if (req.method === "POST" && route === "/api/downloads") {
+    const body = await readBody(req);
+    if (!body.itemId || typeof body.itemId !== "string") throw httpError(400, "缺少 itemId");
+    const task = startDownload(body.itemId, body.source || "modelscope");
+    json(res, 202, { ok: true, task: publicTask(task), ...statusPayload() }); return;
+  }
+  if (req.method === "POST" && route === "/api/downloads/missing") {
+    const body = await readBody(req); const started = startMissing(body.source || "modelscope");
+    json(res, 202, { ok: true, started: started.map(publicTask), ...statusPayload() }); return;
+  }
+  const taskMatch = /^\/api\/downloads\/([^/]+)(?:\/(pause|resume|cancel))?$/.exec(route);
+  if (taskMatch) {
+    const id = decodeURIComponent(taskMatch[1]); const action = taskMatch[2];
+    if (req.method === "POST" && action === "pause") { const task = pauseDownload(id); json(res, 200, { ok: true, task: publicTask(task) }); return; }
+    if (req.method === "POST" && action === "resume") { const task = resumeDownload(id); json(res, 200, { ok: true, task: publicTask(task) }); return; }
+    if (req.method === "POST" && action === "cancel") { const task = await cancelDownload(id); json(res, 200, { ok: true, task: publicTask(task) }); return; }
+    if (req.method === "DELETE" && !action) { const task = dismissTask(id); json(res, 200, { ok: true, task: publicTask(task) }); return; }
+  }
+  if (req.method === "POST" && route === "/api/verify") { const body = await readBody(req); if (!body.itemId) throw httpError(400, "缺少 itemId"); const task = await startVerify(body.itemId); json(res, 202, { ok: true, task: publicTask(task) }); return; }
+  if (req.method === "POST" && route === "/api/shutdown") { json(res, 200, { ok: true, stopping: true }); setTimeout(() => { void stop(); }, 30); return; }
+  throw httpError(404, "接口不存在");
+}
+async function stop() {
+  if (stopping) return;
+  stopping = true;
+  for (const task of tasks) {
+    if (task.kind === "download" && ["queued", "downloading"].includes(task.status)) { task.status = "paused"; task.resumeHint = "服务已停止，进度保留"; task.speedBps = 0; task.updatedAt = Date.now(); }
+    if (task.kind === "verify" && task.status === "verifying") { task.status = "failed"; task.error = "服务已停止，校验未完成，请重试"; }
+  }
+  for (const controller of activeRuns.values()) { try { controller.abort(); } catch {} }
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  persist();
+  try { server.close(); } catch {}
+  setTimeout(() => process.exit(0), 50);
+}
+const server = http.createServer((req, res) => {
+  handle(req, res).catch((error) => {
+    const status = Number(error.status) || 500;
+    if (status >= 500) log("请求失败", req.method, req.url, error.stack || error.message);
+    if (!res.headersSent) json(res, status, { ok: false, error: error.message || "模型服务内部错误" });
+    else { try { res.end(); } catch {} }
+  });
+});
+loadState();
+fs.mkdirSync(modelsDir, { recursive: true });
+server.on("error", (error) => { log("模型服务启动失败", error.message); process.exit(1); });
+server.listen(port, "127.0.0.1", () => { startedAt = new Date().toISOString(); log("Tela 模型中心后台已启动", { port, pid: process.pid, modelsDir, textQuant, restoredTasks: tasks.length }); });
+process.on("SIGTERM", () => { void stop(); });
+process.on("SIGINT", () => { void stop(); });
+process.on("uncaughtException", (error) => log("未捕获异常", error.stack || error.message));
+process.on("unhandledRejection", (error) => log("未处理 Promise 异常", error && (error.stack || error.message) || String(error)));

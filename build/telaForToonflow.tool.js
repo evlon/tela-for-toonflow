@@ -1,0 +1,1218 @@
+/*! toonflowTool:{"name":"telaForToonflow","version":"1.4.2","displayName":"Tela 本地 H3（Toonflow 适配）","description":"把本地 Tela 推理引擎接入 Toonflow：安装\u002f更新「本地 Tela · MiniMax H3（Turbo8 \u002f Ref2VA）」视频供应商，启动、停止和检查只监听本机的 Tela 服务。适用于用 Tela 在本机跑 H3 的 FL2VA 文生视频、首尾帧图生视频，以及 Ref2VA 参考主体（最多 16 张参考图）视频，均带原生音频。","prompt":"telaForToonflow 是本地视频后端适配，不改动 Toonflow 原有 ComfyUI 供应商。telaStart 启动的是本插件自带的本地兼容服务桥：它用官方 Tela CLI 按任务串行执行 FL2VA 或 Ref2VA，以避开 Tela v0.6.1 HTTP serve 在参考图请求上的内部锁错误，不修改 Tela 程序。缺模型时用 telaModels 管理「Tela 模型中心」：action=start 启动后台（默认 18766），action=status 看八项模型及下载进度，action=missing 一键补齐当前配置缺少的必需模型，action=pause\u002fresume\u002fcancel\u002fverify 管理任务，action=stop 停止且保留下载断点。也可让用户打开画布里的「Tela 模型中心」节点操作。典型流程：先 telaStatus；缺少供应商文件调用 telaInstall，服务未启动调用 telaStart，直到 telaStatus.ok=true；然后在当前 Toonflow 画布用视频节点（remote-videoGenerationNode）的 node:setConfig 选择 providerId=\"telaLocalH3\"。FL2VA 选 modelId=\"h3Fl2vaTurbo8\"，模式有 text（文生）、endFrameOptional（首帧必填、尾帧可选）、startFrameOptional（首帧可选、尾帧必填），mode 为字符串。Ref2VA 参考主体选 modelId=\"h3Ref2vaPika6\"，模式只接受数组 [\"imageReference:16\"]，至少连接 1 张、最多 16 张参考图片（建议设置或添加节点引用图片，按连接顺序编号 <Picture 1> 起），不要提供首帧\u002f尾帧、参考视频或参考音频。Ref2VA 提示词必须直接用 <Picture 1>、<Picture 2>… 指代参考图并说明锁定什么；不要用 {{ref N}}（会报错）。两个模型都是 4–15 秒、480p\u002f768p、五种画幅、原生音频固定开启。用 node:setPrompt 写提示词或调整参考引用，用 node:generateVideo 提交，再 node:getGenerationStatus 查询。不会自动改任何现有节点或设置；未经用户同意不要批量改画布节点。telaStop 只停止本插件记录的本地服务桥及其当前生成进程，telaUninstall 只删除 telaLocalH3.ts 供应商文件，不删除原 ComfyUI 供应商或模型。每个任务会独立冷加载模型，生成很慢，不要重复提交。","readme":"# Tela for Toonflow\n\n[![License: MIT](https:\u002f\u002fimg.shields.io\u002fbadge\u002flicense-MIT-blue.svg)](LICENSE)\n\n> 非官方社区适配。把本机的 [Tela](https:\u002f\u002fgithub.com\u002fsfumato-ai\u002ftela) 推理引擎接入 [Toonflow](https:\u002f\u002fgithub.com\u002fToonflow\u002fToonflow)，提供带原生音频的 MiniMax H3 FL2VA 与 Ref2VA 视频供应商、本地服务管理和模型下载面板。插件代码以 MIT 许可开源；Tela、Toonflow、MiniMax H3 及其权重不包含在本仓库中。\n\nEnglish overview: **Tela for Toonflow** is a community tool plugin plus canvas node that let Toonflow use a locally installed Tela engine for FL2VA and image-reference Ref2VA video generation, with audio. It requires a separate Tela installation, model weights, and FFmpeg. The documentation below is in Chinese.\n\n把本机的 [Tela](https:\u002f\u002fgithub.com\u002fsfumato-ai\u002ftela) 视频推理引擎接成 Toonflow 的本地媒体供应商。装上这个工具插件后，Toonflow 的 Agent 可以安装供应商、启动或停止 Tela 服务并检查状态；画布里的视频节点随即可以选到 **本地 Tela · MiniMax H3（Turbo8 \u002f Ref2VA）**。\n\n## 它提供什么\n\n- **一个 Toonflow 媒体供应商：** 文件 `telaLocalH3.ts`，包含两个模型，生成时自动带原生音频。\n- **一个工具插件：** 包内自带上述供应商源码和本地兼容服务桥。安装工具不会自动改供应商；让 Agent 调用 `telaInstall` 才会把供应商安全地加进 Toonflow。\n- **服务管理：** `telaStart` 在后台启动本插件自带的本地兼容桥；桥把每个任务交给官方 `tela render` CLI 串行执行。`telaStop` 只停自己启动的桥及其当前任务，`telaStatus` 检查 Tela、模型、FFmpeg、端口、已有供应商和服务状态，`telaLogs` 读服务日志，`telaUninstall` 只卸载本插件添加的供应商文件。\n- **模型下载与管理：** `telaModels` 统一负责查询模型目录与下载任务、按当前配置补齐缺失模型、下载\u002f暂停\u002f继续\u002f取消以及校验文件；`telaModelsStart` 单独启动模型中心后台。模型下载来自 ModelScope，也可以明确选择 HF 镜像。\n- **配套画布节点：** 仓库里的 `telaModelCenter.umd.js` 是可选安装的独立节点插件。装上后，在 Toonflow 画布添加「Tela 模型中心」，即可查看模型列表、占用空间、下载进度，并用按钮下载、暂停、继续、取消或校验文件。\n\n| 供应商里的模型 | 做什么 | 输入 |\n| --- | --- | --- |\n| **MiniMax H3 Turbo8（带原生音频）** | 文生视频、首帧\u002f尾帧图生视频 | 提示词，可选一张首帧或尾帧图片 |\n| **MiniMax H3 Ref2VA Pika6（参考主体 · 原生音频）** | 参考人物、角色、场景或道具生视频 | 提示词和 1–16 张参考图片 |\n\n它不会修改 Toonflow 原有的 ComfyUI 供应商、模型、节点或别人的服务。\n\n## 适用环境与实测结果\n\n- Windows 11 + Toonflow 桌面端（2026-12-27 版本）。\n- Tela v0.6.1、RTX 5060 Ti 16GB。Tela 本体和模型是独立安装的，不随插件分发。\n- 实测配置：工具插件 v1.3.0 的本地兼容桥调用官方 `tela.exe render`；FL2VA INT8 DiT 或 Ref2VA INT8 DiT；NVFP4-AWQ 文本编码器 `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`；INT8 视频 VAE + FP32 音频 VAE；Spark 开启。v1.3.1 回填了两种模型的真实生成记录；v1.4.0 增加工具侧和画布侧的模型下载管理，不改变已有生成桥与供应商协议。v1.4.1 只更新画布节点 v1.0.2，把面板加宽到 460 像素并让标签与页脚换行。公开发布版 v1.4.2 和节点 v1.0.3 整理了作者信息、默认路径说明和公开文档，没有改动运行逻辑。\n- **FL2VA Turbo8：** `minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors` 用 `:1.0:fold`；Euler、CFG 1.0、8 步、shift 6\u002f3、9 点 LightX2V LightTransfer knots。2026-12-28 经 Toonflow 视频节点真实生成成功：480p、16:9、4 秒，成片 864×480、24 fps、107 帧、4.458 秒，H.264 视频与 AAC 立体声音频。桥记录任务总耗时 68.1 秒；本次新进程冷加载 20.0 秒，CLI 渲染 67.7 秒，其中 DiT 35.4 秒、文本编码 5.2 秒、VAE 解码 4.6 秒、其余约 22.5 秒，峰值显存 13.41 GiB。旧版 `tela serve` 已加载且命中缓存时曾测得单条 157.3 秒；两套耗时口径不同，不直接当作同一基线的加速比。视频专用 Turbo LoRA 搭配原生音频、CFG 1.0 时 CLI 会提示音频可能欠佳；本条保留音轨且能播放，音频质量未做正式评测。\n- **Ref2VA Pika6：** `pika_h3_flex_ref2va_v1_bf16.safetensors` 用 `:1.0:fold`，适配 INT8 底座的融合计算；LCM、CFG 1.0、6 步、shift 12\u002f3、Pika 7 点 knots `1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0`。2026-12-28 经 Toonflow 视频节点真实生成两次成功。第二次用 2 张参考图，480p、16:9、4 秒，成片 864×480、24 fps、107 帧、4.458 秒，H.264 视频与 AAC 立体声音频。官方 CLI 任务从启动到完成 65.1 秒，其中渲染 64.6 秒，模型冷加载就绪 8.7 秒，新提示词文本编码约 6 秒，日志显存峰值 13.43 GiB。第一次 57.0 秒是因为同一提示词命中缓存，不代表每条都这么快。以上是 RTX 5060 Ti 16GB 的单条样片，不是对所有提示词的性能承诺。\n- Tela 的 nvfp4a8 文本编码器只用于 RTX 50 \u002f Blackwell；其他显卡可在设置里改 `int8`，但需要自己下载对应的 INT8 文本编码器，速度会明显更慢。\n\n## 前置准备\n\n1. 安装 **Tela v0.6.1** 或兼容版本。默认安装位置 `%LOCALAPPDATA%\\tela` 下的 `app\\bin\\tela.exe`，也可自行解压。\n2. 准备 **模型根目录**。至少能找到这些文件，子目录名可保留 Tela 官方布局：\n\n   | 相对位置 | 文件 |\n   | --- | --- |\n   | `diffusion_models\u002f` | `minimax_h3_fl2va_pruned_int8_convrot.safetensors`、`minimax_h3_ref2va_pruned_int8_convrot.safetensors` |\n   | `text_encoders\u002f` | `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` 用于 RTX 50 系的 nvfp4a8，或 `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` 用于 int8 |\n   | `vae\u002f` | `minimax_h3_video_vae_int8_convrot.safetensors`、`minimax_h3_audio_vae_fp32.safetensors` |\n   | `loras\u002f` | `minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors` 或带 `_768p_` 的官方变体，以及 `pika_h3_flex_ref2va_v1_bf16.safetensors` |\n\n   也可以直接指向已经放好这些文件的任意模型根目录。缺少模型时，可以用工具插件新增的模型管理功能下载或校验；工具会先检查模型是否齐全，模型根目录选择错误时报错会列出缺失项。\n3. **FFmpeg 与 FFprobe**：Tela 需要它们在 PATH 中。插件会自动查找 PATH、`ffmpegDir` 配置和 Toonflow 自带的 `data\\ffmpeg` 子目录；本机实测为 `<Toonflow 安装目录>\\data\\ffmpeg\\win32-x64`。找到后桥只把它临时加进自己启动的进程环境，不修改系统 PATH。\n\n## 仓库结构\n\n| 路径 | 内容 |\n| --- | --- |\n| `package.json`, `plugin.json`, `src\u002f` | Toonflow 工具插件源码与元数据 |\n| `build\u002ftelaForToonflow.tool.js` | 可安装的工具插件产物 |\n| `telaModelCenter\u002f` | 独立的画布节点插件，含 Vue 源码、元数据和产物 |\n| `docs\u002fverification.md` | 本机实测、视觉验收、边界和未测范围 |\n| `LICENSE` | 本仓库原创代码的 MIT 许可证 |\n\n## 安装与使用\n\n### 方式 A：使用预构建产物\n\n在 Toonflow 的插件\u002f工具安装入口选择 `build\u002ftelaForToonflow.tool.js` 安装并启用；也支持通过 Agent 的开发工具安装 `.tool.js`。安装完成后点击插件的设置按钮检查路径。要使用画布面板，再安装 `telaModelCenter\u002fbuild\u002ftelaModelCenter.umd.js`。\n\n### 方式 B：让 Toonflow 的 Agent 现场开发构建\n\n把本仓库放进任意 Toonflow 工作区的 `plugins\u002ftelaForToonflow\u002f`。让 Agent 用 `developPlugin` 的 `build` 操作编译，请求里的 `target.directory` 填工作区、`args.action` 填 `build`、`args.path` 填 `plugins\u002ftelaForToonflow`；再 `install` 即可。`build` 失败时按报错调整源文件；更新同名插件要先提升 `package.json` 的 `version`。编译 `telaModelCenter\u002f` 时用同一个 `build` 操作并把 `args.path` 指向节点插件目录。上传商店是可选的最后一步，由用户在 Toonflow 打开的预填表单里提交审核。\n\n### 配置\n\n打开工具设置，填这几项；留空的会按环境变量或常见位置自动找：\n\n| 配置 | 默认 | 说明 |\n| --- | --- | --- |\n| `telaExe` | 自动 | `tela.exe` 的完整路径。自动查 `PATH`、`TELA_EXE`、`%LOCALAPPDATA%\\tela`。 |\n| `modelsDir` | 自动 | 模型根目录；自动查 `TELA_MODELS`、`~\u002f.tela\u002fmodels`、`%LOCALAPPDATA%\\tela\\models`。 |\n| `ffmpegDir` | 自动 | 同时含 `ffmpeg.exe` 和 `ffprobe.exe` 的目录；自动查 PATH 与 Toonflow 自带目录。 |\n| `port` | `18765` | 本地兼容桥仅监听 `127.0.0.1:<port>`。选 18765 是为了不和常见本地服务抢 8765。 |\n| `textQuant` | `nvfp4a8` | RTX 50 系实测用 `nvfp4a8`；其他卡可改 `int8` 或 `auto`。 |\n| `sparkEnabled` | `true` | 开启 Spark 稀疏注意力。 |\n\n### 让 Agent 做的四步\n\n对 Toonflow 的 Agent 说：“用 telaForToonflow 检查并安装 Tela 供应商，然后启动服务。” 它会依次：\n\n1. `telaStatus`：看缺什么。\n2. `telaInstall`：先检查模型与静态校验内置供应商源码，再通过 Toonflow 的媒体供应商接口添加或按 `revision` 更新 `telaLocalH3.ts`。\n3. `telaStart`：写入并后台启动本插件自带的本地兼容桥。桥的 `\u002freadyz` 数秒内返回成功，此时只是接收任务的 HTTP 服务就绪；模型在每条任务开始后才加载。\n4. `telaStatus` 再确认 `ok: true`。\n\n然后在画布中给视频节点选择该供应商里的模型。桥默认按本机内存选择量化配置跑官方 CLI，每次任务独立加载 `model` 对应的 FL2VA 或 Ref2VA 底座，任务结束后释放进程；LoRA、采样器、步数和时间步在每次请求中完整设置，不继承上一个模型的调度。桥一次只跑一个视频任务，多个请求按顺序排队；它不反复使用 Tela `serve` 的内存缓存。\n\n**为什么不用 `tela serve`：** 本机 Tela v0.6.1 的 HTTP `serve` 在带参考图的请求上会在内部准入检查报 `cannot upgrade shared ledger gate`。插件不修改 Tela 本体，改用同样的官方 CLI 推理路径并按任务传完整参数，因此没有这个 HTTP 内部锁问题。代价是每条任务重新加载模型，连续生成不能复用已驻留显存和提示词缓存。\n\n两个模型都支持 4–15 秒整数、5 种画幅比例和 480p\u002f768p。尺寸按短边命名：768p 的 16:9 是 1376×768，9:16 是 768×1376，1:1 是 768×768，4:3 是 1024×768，3:4 是 768×1024。480p 对应 864×480、480×864、480×480、640×480、480×640。Tela 会按 24 fps 把所选时长换算成最近的可用帧数，所以成片实际时长可能与输入秒数略有差异。\n\n### FL2VA 的用法\n\n- **文生视频**：选「文生」模式，只写提示词；模型仍会生成原生音频。\n- **首帧图生视频**：选「尾帧可选」模式，只上传首帧。\n- **单尾帧视频**：选「首帧可选」模式，只上传尾帧。\n- **首尾帧视频**：选上面任一可选模式，上传两张图，第一张是首帧、第二张是尾帧。\n\nFL2VA 不接受普通参考图片、参考视频或参考音频。需要按多张图片锁定人物或道具时改用下面的 Ref2VA。\n\n### Ref2VA 的用法\n\n1. 在视频节点的模型里选 **MiniMax H3 Ref2VA Pika6（参考主体 · 原生音频）**。模式只有图片参考一种，在 Toonflow 中显示为 `[\"imageReference:16\"]` 这一数组模式；不要选首帧或尾帧模式。\n2. 把清晰的正面或多角度角色设定图、场景图、道具图接到视频节点的**参考图片**输入。按连接顺序，第 1 张是 `<Picture 1>`，第 2 张是 `<Picture 2>`，最多 16 张。若用 Agent 设置节点，先连接图片，再用 `node:setConfig` 把 `providerId` 设为 `telaLocalH3`、`modelId` 设为 `h3Ref2vaPika6`、`mode` 设为 `[\"imageReference:16\"]`。\n3. 在提示词中直接写 `<Picture 1>` 等标记，说明每张图锁定什么。Tela 不识别 Toonflow 的 `{{ref N}}`，本适配会在请求前直接拒绝该写法。\n4. 建议写完整的 H3 六段式提示词，明确主体定义、保留程度、镜头动作、环境声和音乐。角色图适合锁定外观；如果只想借风格、光影或局部特征，写 `partially_preserved` 或 `attribute_transfer`，不要一律写 `fully_preserved`。同一个主体需要多个角度时，可以指定参考图对应同一角色的不同视角，并说明各自补充什么。详细模板和骨架见工具内嵌的供应商说明。\n\nRef2VA 当前只适配图片参考，不接受首帧、尾帧、参考视频、参考音频、额外 `other` 参数或关闭音频。请求前会检查图片数量和大小，每张上限 32MB，支持 PNG、JPEG、WebP。\n\n## 模型中心节点\n\n插件设置页适合填路径和端口；经常要看的模型状态与下载操作放在画布上的「Tela 模型中心」节点里。\n\n![Tela 模型中心在实际窗口中的显示效果](telaModelCenter\u002fverified-wide.png)\n\n### 安装\n\n1. 先安装工具插件 `telaForToonflow.tool.js`，并在它的设置里确认 `modelsDir`。\n2. 在 Toonflow 的节点插件安装入口选择 `telaModelCenter\u002fbuild\u002ftelaModelCenter.umd.js`。它和工具插件是两个独立文件，节点不能单独下载模型，需要工具插件提供后台。\n3. 在画布添加节点时选择「Tela 模型中心」。节点没有输入输出端口，不参与视频生成，只负责显示和管理。\n\n### 使用\n\n- 第一次打开时如果提示后台尚未启动，让 Toonflow 的 Agent 调用 `telaModels`，`action` 填 `start`；也可以在设置工具的地方点击刷新按钮重新检测。\n- 节点会显示 7 项必需模型是否就绪、模型根目录所在磁盘的剩余空间、FL2VA \u002f Ref2VA \u002f 文本 \u002f 可选备用分组，以及每项的安装状态、大小和文件名。\n- 节点 v1.0.2 的面板宽 460 像素，完整文件名、状态和按钮使用整行空间；分组标签或页脚放不下时自动换行。\n- 对未安装模型点「下载」，默认从 ModelScope 拉取；工具侧 `telaModels` 的 `download` 还支持 `source: \"hfmirror\"`。文件先写入同目录 `.part`，完整收到后再校验 SHA-256 并转正。\n- 下载中可以「暂停」「继续」或「取消」。暂停和继续保留下载断点，取消会删除这次未完成的 `.part` 文件；已经安装好的模型不会受取消影响。\n- 「校验文件」会读取整份权重并核对大小与 SHA-256，体积大的模型需要一些时间。绿色只表示模型已安装就绪；做过校验的模型会额外显示校验通过。\n- 需要让 Agent 一次补齐当前配置缺少的必需模型时，用 `telaModels` 且 `action: \"missing\"`。只想看状态用 `action: \"status\"`，停止后台用 `action: \"stop\"`，停止会保留下载断点。\n\n模型后台只监听本机 `127.0.0.1:18766`，使用模型根目录下的默认位置。节点界面固定连接这个默认端口；如果修改了工具设置里的 `modelPort`，节点不会跟随。模型中心状态和任务记录保存在 `~\u002f.telaForToonflow\u002fmodel-service-state.json`，后台日志是同目录下的 `model-service.log`。\n\n「文本编码器 · INT8」是可选的备用项。RTX 5060 Ti 本机用 NVFP4-AWQ 文本编码器，不需要下载它；只有把工具设置里的 `textQuant` 改成 `int8` 或使用其他没有 NVFP4 支持的显卡时才需要。下载会占用网络和磁盘，开始前看清界面显示的可用空间。\n\n## 分发说明\n\n- 构建产物是单个自包含的 `telaForToonflow.tool.js`：里面嵌了工具代码、交互说明和 Tela 供应商源码模板，但不含 Tela 可执行文件、模型或 FFmpeg。使用者需要自己准备 Tela 和模型。\n- 对方安装后，在他的 Toonflow 里点开该工具的设置填上自己的路径，再让 Agent 跑 `telaInstall`、`telaStart` 即可。供应商会写进他自己的 Toonflow 数据目录，不会影响发布者。\n- 要扩大分享范围，可以用 Toonflow 的 `developPlugin` 的 `upload` 操作打开官方插件市场的预填表单，由登录账号的所有者补截图并提交审核；插件作者无法代你提交或保证通过审核。本文件没有替你上传或提交。\n- 更新时请提高 `package.json` 的 `version`；工具插件元数据里的版本会随构建嵌入。`telaInstall` 比较供应商源码哈希，只有服务地址或模板变化时才更新已有供应商。\n\n## 卸载与恢复\n\n1. `telaStop`：结束本插件启动的本地服务桥及其当前 Tela CLI 任务。它先请求桥的关闭端点，让桥结束自己的子进程并退出；端点不可用时才按 `~\u002f.telaForToonflow\u002fserver.json` 的 PID 兜底。不会结束别的 Tela 或 workbench。\n2. `telaUninstall`：只删除 Toonflow 里的 `telaLocalH3.ts` 供应商文件；原有 `comfyLocalMinimaxH3.ts` 等完全不动。\n3. 在 Toonflow 的工具管理里禁用或卸载 `telaForToonflow`。\n\n注意：如果只卸载工具而忘记执行 `telaUninstall`，已安装的供应商会留在 Toonflow 里，但服务可能已停；如果只 `telaUninstall` 而没 `telaStop`，本地服务桥和当前生成的 Tela 子进程会继续运行，直到你停止它或关机。\n\n## 排错\n\n| 现象 | 处理 |\n| --- | --- |\n| `telaStatus` 说找不到可执行文件 | 在设置里填 `telaExe` 的完整路径；不要填命令名。 |\n| 缺少模型文件 | 看 `models.files` 和 `models.missing`，确认 `modelsDir` 选的是含四个子目录的根，而不是 `diffusion_models` 本身。FL2VA 与 Ref2VA 需要各自底座，Pika LoRA 文件名也要匹配。按当前 `textQuant` 可在「Tela 模型中心」或 `telaModels` 下载缺失项；`textInt8` 只在确实使用 INT8 文本编码器时需要。 |\n| 找不到 FFmpeg | 填含 `ffmpeg.exe` 与 `ffprobe.exe` 的目录；Tela 需要两个都在。 |\n| 服务桥启动后退出 | 调 `telaLogs` 看末尾；常见是端口被占、Tela 路径错或配置无法解析。桥就绪不代表模型已加载，首个任务是否成功要看任务状态和日志里的 `dit_load`、错误尾行。 |\n| 端口 `18765` 被占 | 换一个端口。若是本插件上次遗留的进程，先 `telaStop` 再 `telaStart`。若端口被独立启动的 Tela `serve` 占用，桥会报告端口被占，不会接管那个实例。 |\n| 生成很久没完成 | 先用 `telaStatus`、`telaLogs` 或桥的 `\u002fhealth` 看是否有任务在跑。每条任务都会重新冷加载模型；FL2VA 768p、5 秒旧版已加载样片约 157 秒，Ref2VA 4 秒 480p 的两次完整桥任务约 57 秒和 65 秒。更高分辨率、更长时长或排队会更久，不要重复点生成。请求超时 90 分钟；取消可调用 `DELETE \u002fv1\u002fvideos\u002f{id}`，桥会结束对应 CLI 子进程。Toonflow 可能把取消显示为任务失败。 |\n| 生成报 Tela 拒绝，HTTP 4xx 或任务失败 | 看错误和 `telaLogs`。常见是量化或模型在当前显卡不支持、LoRA 与底座不匹配、输入参数有问题。CLI 的 `warning` 不等于失败；例如视频专用 Turbo LoRA 搭配原生音频在 CFG 1.0 时会提示音频可能欠佳，是否可接受要看成片。 |\n| 提示词引用报错 | FL2VA 首尾帧用节点的首帧\u002f尾帧模式。Ref2VA 把图片接到参考图片输入，提示词用 `<Picture N>`，不要用 `{{ref N}}`。 |\n| 更新后设置还是旧的 | 工具设置是 Toonflow 里保存的配置；先确认 `telaStatus.config` 的端口等确实变了，停旧服务再启动。 |\n\n## 技术边界与安全\n\n- 供应商只调用本机回环 `http:\u002f\u002f127.0.0.1:18765`。提示词、参考图和成片只交给本机桥和本机官方 Tela CLI，不向任何第三方上传；Tela 本身是本地推理程序。\n- 供应商运行在 Toonflow 的受限媒体供应商 VM 中，没有文件系统或子进程权限；图片通过 Toonflow 传入的请求素材读取，再以 data URI 提交给桥。最多 16 张参考图片；桥的当前任务成片和素材接口与 Tela HTTP 返回结构兼容，Toonflow 照常取回成片。\n- 工具插件在 Toonflow 服务端以可信代码运行，会写入并启动 `~\u002f.telaForToonflow\u002ftela-cli-bridge.mjs`，按你的配置启动或结束本地桥及 `tela.exe` 子进程，并读写 `~\u002f.telaForToonflow\u002f` 的 `server.json`、`tela-server.log`、`work\u002f`。参考图、提示词文本和输出成片会暂存在 `work\u002fjobs\u002f<任务ID>\u002f`，不会自动清理；分享日志或工作目录前请自行检查是否含素材。请只安装来源可信的 `.tool.js`。\n- Tela 的许可是 BUSL-1.1，每个版本发布 4 年后转 Apache-2.0；小规模或非生产通常免费，大规模商业生产、白标或托管竞品 API 可能需商业许可，以 Tela 仓库为准。H3 模型权重有各自许可。分享本插件不等于分发或转授 Tela 本体或模型的许可，请对方按 Tela 官方文档自行安装。\n- 本插件适配两种配置：FL2VA INT8 加 8 步 Turbo LoRA，以及 Ref2VA INT8 加 Pika flex LoRA 的图片参考。不提供参考视频、参考音频、水印开关、分段多镜头、二采或任意其他 LoRA 配置。Pika 使用适合 INT8 的 `fold` 融合，不使用 `branch`。\n\n## 参与开发与许可证\n\n- 只有你拥有明确授权的内容和素材才用于测试；不要把私人提示词、参考图、成片或本机日志提交到 Issue。\n- 提交代码前请先在实际 Toonflow 与 Tela 环境中验证；本项目目前没有跨平台的自动化 GPU 测试。验证范围可参考 `docs\u002fverification.md`。\n- 本仓库原创的插件与节点代码采用 [MIT License](LICENSE)。上游 Tela、Toonflow、MiniMax H3、模型权重和示例中提及的第三方名称受各自条款约束；本仓库不重分发它们的二进制或权重。本项目与这些上游项目的维护者没有隶属或官方背书关系。\n","components":[],"author":"evlon","github":"https:\u002f\u002fgithub.com\u002fevlon\u002ftela-for-toonflow","configRules":[{"type":"input","field":"telaExe","title":"Tela 可执行文件","value":"","props":{"placeholder":"留空自动查找 PATH 或 %LOCALAPPDATA%\u002ftela；也可填 tela.exe 的完整路径"}},{"type":"input","field":"modelsDir","title":"Tela 模型根目录","value":"","props":{"placeholder":"留空查 TELA_MODELS 或 ~\u002f.tela\u002fmodels；需含 diffusion_models、text_encoders、vae、loras"}},{"type":"input","field":"ffmpegDir","title":"FFmpeg \u002f FFprobe 所在目录","value":"","props":{"placeholder":"留空自动查找 PATH 或 Toonflow 自带目录；也可填含 ffmpeg 与 ffprobe 的目录"}},{"type":"inputNumber","field":"port","title":"Tela 本地服务端口","value":18765,"props":{"min":1024,"max":65535,"step":1}},{"type":"inputNumber","field":"modelPort","title":"Tela 模型中心后台端口","value":18766,"props":{"min":1024,"max":65535,"step":1}},{"type":"select","field":"textQuant","title":"文本编码器量化（text）","value":"nvfp4a8","options":[{"label":"NVFP4-AWQ · RTX 50 系实测（nvfp4a8）","value":"nvfp4a8"},{"label":"INT8 · RTX 40 系等（需相应模型文件，较慢）","value":"int8"},{"label":"自动选择已安装的编码器（auto）","value":"auto"}]},{"type":"switch","field":"sparkEnabled","title":"启用 Spark 稀疏注意力（实测 16GB 可用）","value":true}]} */
+// @bun
+import{z as k}from"toonflow:tool-zod";import{spawn as we,spawnSync as X}from"child_process";import{createHash as qe}from"crypto";import{closeSync as ye,existsSync as w,openSync as be,statSync as D}from"fs";import{appendFile as ke,mkdir as J,readFile as C,unlink as v,writeFile as L}from"fs/promises";import f from"path";import M from"os";var B=`// Tela \u672C\u5730 H3 \u5A92\u4F53\u4F9B\u5E94\u5546\u3002\u7531 telaForToonflow \u5DE5\u5177\u63D2\u4EF6\u751F\u6210\u5E76\u5B89\u88C5\u5230 Toonflow\u3002
+// \u8FD9\u6BB5\u6E90\u7801\u5728 Toonflow \u7684\u53D7\u9650 VM \u4E2D\u6267\u884C\uFF1A\u4E0D\u80FD import\uFF0C\u4E5F\u4E0D\u80FD\u8BFB\u5199\u6587\u4EF6\u7CFB\u7EDF\u3002
+const TELA_BASE_URL = "__TELA_BASE_URL__";
+const FL2V_LORA_FILE = "__FL2V_LORA__";
+const MODEL_FL2V = "h3Fl2vaTurbo8";
+const MODEL_REF2V = "h3Ref2vaPika6";
+const FPS = 24;
+const POLL_INTERVAL_MS = 2000;
+const TASK_TIMEOUT_MS = 90 * 60 * 1000;
+const KNOTS_FL2V = "1.0,0.976744,0.947368,0.909091,0.857143,0.782609,0.666667,0.461538,0.0";
+const KNOTS_REF2V = "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0";
+const REF2V_LORA_FILE = "pika_h3_flex_ref2va_v1_bf16.safetensors";
+const REF2V_IMAGE_SIZE = "0.92mp";
+const MAX_REF_IMAGES = 16;
+const RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4"];
+const DIMENSIONS = {
+  "480p": { "16:9": [864, 480], "9:16": [480, 864], "1:1": [480, 480], "4:3": [640, 480], "3:4": [480, 640] },
+  "768p": { "16:9": [1376, 768], "9:16": [768, 1376], "1:1": [768, 768], "4:3": [1024, 768], "3:4": [768, 1024] },
+};
+const MODEL_SPECS = {
+  "h3Fl2vaTurbo8": {
+    reference: false,
+    checkpoint: "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+    lora: FL2V_LORA_FILE,
+    loraApply: "fold",
+    sampler: "euler",
+    steps: 8,
+    shift: "6/3",
+    knots: KNOTS_FL2V,
+  },
+  "h3Ref2vaPika6": {
+    reference: true,
+    checkpoint: "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+    lora: REF2V_LORA_FILE,
+    loraApply: "fold",
+    sampler: "lcm",
+    steps: 6,
+    shift: "12/3",
+    knots: KNOTS_REF2V,
+  },
+};
+
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function alignedFrameCount(durationSeconds) {
+  const rawFrames = Math.ceil(durationSeconds * FPS);
+  const k = Math.max(0, Math.ceil((rawFrames - 5) / 17));
+  return 17 * k + 5;
+}
+
+function randomSeed() {
+  return Math.floor(Math.random() * Number.MAX_SAFE_INTEGER) + 1;
+}
+
+function waitForPoll(signal) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason ?? new Error("\u8BF7\u6C42\u5DF2\u53D6\u6D88"));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      reject(signal.reason ?? new Error("\u8BF7\u6C42\u5DF2\u53D6\u6D88"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, POLL_INTERVAL_MS);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function validateRequest(request) {
+  if (!isRecord(request)) throw new Error("\u89C6\u9891\u751F\u6210\u8BF7\u6C42\u683C\u5F0F\u65E0\u6548\u3002");
+  const spec = Object.prototype.hasOwnProperty.call(MODEL_SPECS, request.model) ? MODEL_SPECS[request.model] : null;
+  if (!spec) {
+    throw new Error("\u5F53\u524D Tela \u4F9B\u5E94\u5546\u53EA\u63D0\u4F9B FL2VA\uFF08\u6587\u5B57/\u9996\u5C3E\u5E27\uFF09\u548C Ref2VA\uFF08\u53C2\u8003\u4E3B\u4F53\uFF09\u89C6\u9891\u6A21\u578B\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u6A21\u578B\u3002");
+  }
+
+  const prompt = typeof request.prompt === "string" ? request.prompt.trim() : "";
+  if (!prompt) throw new Error("\u8BF7\u8F93\u5165\u89C6\u9891\u63D0\u793A\u8BCD\u3002");
+
+  const images = Array.isArray(request.images) ? request.images : [];
+  const videos = Array.isArray(request.videos) ? request.videos : [];
+  const audios = Array.isArray(request.audios) ? request.audios : [];
+  const hasFirst = request.firstFrame !== undefined && request.firstFrame !== null;
+  const hasLast = request.lastFrame !== undefined && request.lastFrame !== null;
+
+  if (spec.reference) {
+    if (request.mode !== undefined && request.mode !== null && !(Array.isArray(request.mode) && request.mode.includes("imageReference:16"))) {
+      throw new Error("Ref2VA \u53C2\u8003\u4E3B\u4F53\u6A21\u578B\u53EA\u652F\u6301\u56FE\u7247\u53C2\u8003\u6A21\u5F0F\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u6A21\u5F0F\u3002");
+    }
+    if (!images.length) throw new Error("\u53C2\u8003\u4E3B\u4F53\u6A21\u5F0F\u81F3\u5C11\u9700\u8981\u8FDE\u63A5\u4E00\u5F20\u53C2\u8003\u56FE\u7247\uFF08\u6700\u591A 16 \u5F20\uFF0C\u6309\u8FDE\u63A5\u987A\u5E8F\u7F16\u53F7\u4E3A <Picture 1> \u8D77\uFF09\u3002");
+    if (images.length > MAX_REF_IMAGES) throw new Error("Tela Ref2VA \u6700\u591A\u63A5\u53D7 16 \u5F20\u53C2\u8003\u56FE\u7247\uFF0C\u5F53\u524D\u63D0\u4F9B\u4E86 " + images.length + " \u5F20\u3002");
+    if (videos.length) throw new Error("Tela Ref2VA \u5F53\u524D\u9002\u914D\u53EA\u63A5\u53D7\u53C2\u8003\u56FE\u7247\uFF0C\u4E0D\u652F\u6301\u53C2\u8003\u89C6\u9891\uFF1B\u8BF7\u79FB\u9664\u89C6\u9891\u5F15\u7528\u3002");
+    if (audios.length) throw new Error("Tela Ref2VA \u5F53\u524D\u9002\u914D\u53EA\u63A5\u53D7\u53C2\u8003\u56FE\u7247\uFF0C\u4E0D\u652F\u6301\u53C2\u8003\u97F3\u9891\uFF1B\u8BF7\u79FB\u9664\u97F3\u9891\u5F15\u7528\u3002");
+    if (hasFirst || hasLast) throw new Error("\u53C2\u8003\u4E3B\u4F53\u6A21\u5F0F\u4E0D\u4F7F\u7528\u9996\u5E27\u6216\u5C3E\u5E27\uFF1B\u8BF7\u628A\u56FE\u7247\u4F5C\u4E3A\u53C2\u8003\u7D20\u6750\u8FDE\u63A5\u3002");
+    if (/\\{\\{\\s*ref\\s+\\d+\\s*\\}\\}/.test(prompt)) {
+      throw new Error("Tela \u63D0\u793A\u8BCD\u4E0D\u4F7F\u7528 Toonflow \u7684 {{ref N}} \u6807\u8BB0\u3002\u8BF7\u5728\u63D0\u793A\u8BCD\u4E2D\u7528 <Picture 1>\u3001<Picture 2>\u2026 \u6307\u4EE3\u53C2\u8003\u56FE\uFF08\u6309\u8FDE\u63A5\u987A\u5E8F\u7F16\u53F7\uFF09\uFF0C\u5E76\u8BF4\u660E\u5404\u53C2\u8003\u56FE\u9501\u5B9A\u7684\u4E3B\u4F53\u3001\u573A\u666F\u6216\u9053\u5177\u3002");
+    }
+  } else {
+    let mode = request.mode;
+    if (mode === undefined || mode === null) mode = hasFirst || hasLast ? "endFrameOptional" : "text";
+    if (mode !== "text" && mode !== "endFrameOptional" && mode !== "startFrameOptional") {
+      throw new Error("\u5F53\u524D FL2VA \u6A21\u578B\u53EA\u652F\u6301\u6587\u751F\u89C6\u9891\u3001\u9996\u5E27\u5FC5\u586B/\u5C3E\u5E27\u53EF\u9009\u3001\u9996\u5E27\u53EF\u9009/\u5C3E\u5E27\u5FC5\u586B\uFF1B\u4E0D\u652F\u6301\u53C2\u8003\u56FE\u7247\u3001\u53C2\u8003\u89C6\u9891\u6216\u53C2\u8003\u97F3\u9891\u3002\u5982\u9700\u9501\u5B9A\u53C2\u8003\u4E3B\u4F53\uFF0C\u8BF7\u6539\u9009 Ref2VA \u6A21\u578B\u3002");
+    }
+    const unexpectedReferences = [];
+    if (images.length) unexpectedReferences.push("\u53C2\u8003\u56FE\u7247");
+    if (videos.length) unexpectedReferences.push("\u53C2\u8003\u89C6\u9891");
+    if (audios.length) unexpectedReferences.push("\u53C2\u8003\u97F3\u9891");
+    if (unexpectedReferences.length) {
+      throw new Error("\u5F53\u524D FL2VA \u6A21\u578B\u4E0D\u652F\u6301" + unexpectedReferences.join("\u3001") + "\u3002\u9996\u5E27/\u5C3E\u5E27\u8BF7\u7528\u5BF9\u5E94\u7684\u89C6\u9891\u6A21\u5F0F\u5E76\u63D0\u4EA4\u5355\u5F20\u56FE\u7247\uFF1B\u5982\u9700\u53C2\u8003\u4E3B\u4F53\uFF0C\u8BF7\u6539\u9009 Ref2VA \u6A21\u578B\u3002");
+    }
+    if (mode === "text" && (hasFirst || hasLast)) {
+      throw new Error("\u6587\u751F\u89C6\u9891\u6A21\u5F0F\u4E0D\u63A5\u53D7\u9996\u5E27\u6216\u5C3E\u5E27\u56FE\u7247\uFF1B\u8BF7\u5207\u6362\u5230\u5E26\u9996\u5C3E\u5E27\u7684\u6A21\u5F0F\u3002");
+    }
+    if (mode !== "text" && !hasFirst && !hasLast) {
+      throw new Error("\u8FD9\u4E2A\u6A21\u5F0F\u81F3\u5C11\u9700\u8981\u4E00\u5F20\u9996\u5E27\u6216\u5C3E\u5E27\u56FE\u7247\u3002");
+    }
+  }
+  if (request.generateAudio === false) {
+    throw new Error("\u672C\u5730 Tela H3 \u4F1A\u751F\u6210\u539F\u751F\u97F3\u9891\uFF0C\u4E0D\u80FD\u5173\u95ED\u97F3\u9891\u3002");
+  }
+  if (request.watermark === true) throw new Error("\u672C\u5730 Tela H3 \u6CA1\u6709\u6C34\u5370\u9009\u9879\u3002");
+  if (request.watermark !== undefined && request.watermark !== false) throw new Error("\u4E0D\u652F\u6301\u6C34\u5370\u53C2\u6570\u3002");
+  if (isRecord(request.other) && Object.keys(request.other).length) {
+    throw new Error("\u5F53\u524D\u6A21\u578B\u6CA1\u6709\u5F00\u653E\u989D\u5916\u53C2\u6570\uFF08other\uFF09\u3002");
+  }
+
+  const duration = request.duration === undefined ? 5 : request.duration;
+  if (typeof duration !== "number" || !Number.isInteger(duration) || duration < 4 || duration > 15) {
+    throw new Error("\u89C6\u9891\u65F6\u957F\u53EA\u652F\u6301 4\u201315 \u79D2\u7684\u6574\u6570\u3002");
+  }
+  const resolution = request.resolution === undefined
+    ? "480p"
+    : typeof request.resolution === "string" ? request.resolution.trim().toLowerCase() : request.resolution;
+  if (resolution !== "480p" && resolution !== "768p") throw new Error("\u6E05\u6670\u5EA6\u53EA\u652F\u6301 480p \u6216 768p\u3002");
+  const ratio = request.ratio === undefined
+    ? "16:9"
+    : typeof request.ratio === "string" ? request.ratio.trim() : request.ratio;
+  if (!RATIOS.includes(ratio)) throw new Error("\u753B\u9762\u6BD4\u4F8B\u53EA\u652F\u6301 16:9\u30019:16\u30011:1\u30014:3\u30013:4\u3002");
+
+  const [width, height] = DIMENSIONS[resolution][ratio];
+  return {
+    prompt, duration, resolution, ratio, width, height, spec,
+    referenceImages: spec.reference ? images : [],
+    firstFrame: !spec.reference && hasFirst ? request.firstFrame : undefined,
+    lastFrame: !spec.reference && hasLast ? request.lastFrame : undefined,
+  };
+}
+
+function decodeBase64(value) {
+  let text = value;
+  if (text.startsWith("data:")) {
+    const comma = text.indexOf(",");
+    if (comma < 0) throw new Error("\u56FE\u7247\u7684 data URL \u7F3A\u5C11\u6709\u6548\u5185\u5BB9\u3002");
+    text = text.slice(comma + 1);
+  }
+  text = text.replace(/\\s+/g, "");
+  if (!text || !/^[a-zA-Z0-9+/]+={0,2}$/.test(text) || text.length % 4 === 1) throw new Error("\u56FE\u7247\u7684 Base64 \u5185\u5BB9\u65E0\u6548\u3002");
+  let binary;
+  try {
+    binary = atob(text);
+  } catch {
+    throw new Error("\u56FE\u7247\u7684 Base64 \u5185\u5BB9\u65E0\u6CD5\u89E3\u7801\u3002");
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+function detectImageFormat(bytes) {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+    bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+    return { extension: "png", mime: "image/png" };
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { extension: "jpeg", mime: "image/jpeg" };
+  }
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+    return { extension: "webp", mime: "image/webp" };
+  }
+  return null;
+}
+
+async function readInputImageBytes(input, label, signal, context) {
+  if (!input || typeof input !== "object") throw new Error(label + "\u56FE\u7247\u5185\u5BB9\u65E0\u6548\u3002");
+  let bytes;
+  if (input.type === "url") {
+    if (typeof input.url !== "string" || !/^https?:\\/\\//i.test(input.url)) throw new Error(label + "\u56FE\u7247\u5730\u5740\u5FC5\u987B\u662F HTTP \u6216 HTTPS \u5730\u5740\u3002");
+    let response;
+    try {
+      response = await context.tool.fetch(input.url, { method: "GET", signal, redirect: "follow" });
+    } catch (error) {
+      if (signal.aborted) throw signal.reason ?? error;
+      throw new Error("\u8BFB\u53D6" + label + "\u56FE\u7247\u5931\u8D25\uFF1A\u65E0\u6CD5\u4E0B\u8F7D\u56FE\u7247\u5730\u5740\u3002");
+    }
+    if (!response.ok) throw new Error("\u8BFB\u53D6" + label + "\u56FE\u7247\u5931\u8D25\uFF08HTTP " + response.status + "\uFF09\u3002");
+    try {
+      bytes = new Uint8Array(await response.arrayBuffer());
+    } catch (error) {
+      if (signal.aborted) throw signal.reason ?? error;
+      throw new Error("\u8BFB\u53D6" + label + "\u56FE\u7247\u5931\u8D25\uFF1A\u56FE\u7247\u4E0B\u8F7D\u4E2D\u65AD\u3002");
+    }
+  } else if (input.type === "base64") {
+    if (typeof input.data !== "string") throw new Error(label + "\u56FE\u7247\u7684 Base64 \u5185\u5BB9\u65E0\u6548\u3002");
+    bytes = decodeBase64(input.data);
+  } else if (input.type === "binary") {
+    const raw = input.data;
+    if (raw instanceof Uint8Array) bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+    else if (ArrayBuffer.isView(raw)) bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+    else if (raw instanceof ArrayBuffer) bytes = new Uint8Array(raw);
+    else throw new Error(label + "\u56FE\u7247\u7684\u4E8C\u8FDB\u5236\u5185\u5BB9\u65E0\u6548\u3002");
+  } else {
+    throw new Error(label + "\u56FE\u7247\u7C7B\u578B\u4E0D\u53D7\u652F\u6301\uFF0C\u8BF7\u4F7F\u7528 url\u3001base64 \u6216 binary \u5F62\u5F0F\u7684 PNG\u3001JPEG \u6216 WebP\u3002");
+  }
+  if (bytes.length > 32 * 1024 * 1024) throw new Error(label + "\u56FE\u7247\u8D85\u8FC7 32MB\uFF0C\u8BF7\u5148\u538B\u7F29\u6216\u7F29\u5C0F\u5206\u8FA8\u7387\u3002");
+  const format = detectImageFormat(bytes);
+  if (!format) throw new Error(label + "\u56FE\u7247\u683C\u5F0F\u4E0D\u53D7\u652F\u6301\uFF0C\u8BF7\u4F7F\u7528 PNG\u3001JPEG \u6216 WebP\u3002");
+  return { bytes, format };
+}
+
+function toDataUri(image) {
+  return "data:" + image.format.mime + ";base64," + Buffer.from(image.bytes).toString("base64");
+}
+
+async function responseMessage(response) {
+  try {
+    const text = await response.text();
+    if (!text) return "";
+    try {
+      const body = JSON.parse(text);
+      const message = body?.error?.message ?? body?.message ?? body?.error;
+      return typeof message === "string" ? message.slice(0, 1200) : text.slice(0, 1200);
+    } catch {
+      return text.slice(0, 1200);
+    }
+  } catch {
+    return "";
+  }
+}
+
+async function cancelTelaJob(context, jobId) {
+  try {
+    await context.tool.fetch(TELA_BASE_URL + "/v1/videos/" + encodeURIComponent(jobId), {
+      method: "DELETE",
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch {
+    // \u53D6\u6D88\u5931\u8D25\u4E0D\u8986\u76D6\u771F\u6B63\u7684\u4E2D\u65AD/\u8D85\u65F6\u539F\u56E0\uFF1B\u7528\u6237\u53EF\u5728 Tela \u670D\u52A1\u4E2D\u67E5\u770B\u3002
+  }
+}
+
+function mediaTaskFailed(message) {
+  return Object.assign(new Error(message), { code: "MEDIA_TASK_FAILED" });
+}
+
+export default {
+  id: "telaLocalH3",
+  label: "\u672C\u5730 Tela \xB7 MiniMax H3\uFF08Turbo8 / Ref2VA\uFF09",
+  version: "1.2.0",
+  readme: "## \u672C\u5730 Tela \xB7 MiniMax H3\uFF08Turbo8 / Ref2VA\uFF09\\n\\n\u7528\u8FD9\u53F0\u7535\u8111\u4E0A\u7684 Tela v0.6.1 \u63A8\u7406\u5F15\u64CE\u751F\u6210**\u5E26\u539F\u751F\u97F3\u9891**\u7684\u89C6\u9891\u3002\u53EA\u628A\u63D0\u793A\u8BCD\u4E0E\u56FE\u7247\u53D1\u7ED9 \`127.0.0.1\` \u4E0A\u7684 Tela HTTP \u670D\u52A1\uFF1B\u9700\u8981\u5148\u7531 \`telaForToonflow\` \u5DE5\u5177\u63D2\u4EF6\u6267\u884C \`telaStart\`\u3002\u539F\u6709 ComfyUI \u4F9B\u5E94\u5546\u4E0D\u53D7\u5F71\u54CD\u3002\\n\\n### \u4E24\u4E2A\u6A21\u578B\\n\\n| \u6A21\u578B | \u7528\u9014 | \u8F93\u5165 |\\n| --- | --- | --- |\\n| **MiniMax H3 Turbo8\uFF08\u5E26\u539F\u751F\u97F3\u9891\uFF09** | \u6587\u5B57\u751F\u89C6\u9891\u3001\u9996\u5E27/\u5C3E\u5E27\u751F\u89C6\u9891\uFF1BFL2VA INT8 + 8 \u6B65 FL2V Turbo LoRA\uFF08Euler\uFF09 | \u6587\u5B57\u3001\u9996\u5E27\u3001\u5C3E\u5E27 |\\n| **MiniMax H3 Ref2VA Pika6\uFF08\u53C2\u8003\u4E3B\u4F53 \xB7 \u539F\u751F\u97F3\u9891\uFF09** | \u9501\u5B9A\u4EBA\u7269\u3001\u89D2\u8272\u3001\u573A\u666F\u6216\u9053\u5177\u7B49\u53C2\u8003\u4E3B\u4F53\u7684\u53C2\u8003\u751F\u89C6\u9891\uFF1BRef2VA INT8 + Pika flex LoRA\uFF08LCM 6 \u6B65\uFF09 | 1\u201316 \u5F20\u53C2\u8003\u56FE\u7247\uFF08\u6309\u8FDE\u63A5\u987A\u5E8F\uFF09 |\\n\\n\u4E24\u8005\u90FD\u80FD\u9009\u62E9 480p / 768p\u300116:9 / 9:16 / 1:1 / 4:3 / 3:4\u30014\u201315 \u79D2\uFF0C\u5E76\u56FA\u5B9A\u751F\u6210\u539F\u751F\u97F3\u9891\uFF08\u4E0D\u80FD\u5173\u95ED\uFF09\u3002Tela \u4F1A\u628A\u6240\u9009\u65F6\u957F\u6362\u7B97\u6210 17 \u7684\u500D\u6570\u52A0 5 \u7684\u6700\u8FD1\u53EF\u7528\u5E27\u6570\uFF0824 fps\uFF09\uFF0C\u6240\u4EE5\u6210\u7247\u5B9E\u9645\u65F6\u957F\u53EF\u80FD\u4E0E\u8F93\u5165\u79D2\u6570\u7565\u6709\u5DEE\u5F02\u3002\\n\\n### Ref2VA \u600E\u4E48\u7528\uFF08\u91CD\u8981\uFF09\\n\\n1. \u5728\u89C6\u9891\u8282\u70B9\u7684\u6A21\u578B\u91CC\u9009 **MiniMax H3 Ref2VA Pika6\uFF08\u53C2\u8003\u4E3B\u4F53 \xB7 \u539F\u751F\u97F3\u9891\uFF09**\u3002\u6A21\u5F0F\u53EA\u6709\u300C\u56FE\u7247\u53C2\u8003\u300D\u4E00\u79CD\uFF1B**\u4E0D\u8981**\u518D\u9009\u9996\u5E27/\u5C3E\u5E27\u6A21\u5F0F\uFF0C\u4E5F\u4E0D\u8981\u8FDE\u89C6\u9891\u6216\u97F3\u9891\u5F15\u7528\u3002\\n2. \u628A\u89D2\u8272\u8BBE\u5B9A\u56FE\u3001\u573A\u666F\u56FE\u6216\u9053\u5177\u56FE\u63A5\u5230\u89C6\u9891\u8282\u70B9\u7684**\u53C2\u8003\u56FE\u7247**\u8F93\u5165\uFF1B\u540C\u4E00\u8282\u70B9\u7684\u8FDE\u63A5\u987A\u5E8F\u5C31\u662F\u53C2\u8003\u7F16\u53F7\uFF1A\u7B2C 1 \u5F20\u662F \`<Picture 1>\`\uFF0C\u7B2C 2 \u5F20\u662F \`<Picture 2>\`\u2026\u2026\u6700\u591A 16 \u5F20\u3002\u89D2\u8272\u56FE\u5EFA\u8BAE\u7528\u6E05\u6670\u7684\u6B63\u9762/\u591A\u89D2\u5EA6\u8BBE\u5B9A\u56FE\u3002\\n3. \u5728\u63D0\u793A\u8BCD\u4E2D**\u76F4\u63A5\u5199 \`<Picture 1>\` \u7B49\u6807\u8BB0**\uFF0C\u8BF4\u660E\u6BCF\u5F20\u56FE\u9501\u5B9A\u4EC0\u4E48\u3002Tela \u4E0D\u4F1A\u8BC6\u522B Toonflow \u7684 \`{{ref N}}\` \u6807\u8BB0\uFF0C\u8FD9\u4E2A\u9002\u914D\u4E5F\u4E0D\u4F1A\u81EA\u52A8\u66FF\u6362\u5B83\u2014\u2014\u5199\u4E86\u4F1A\u88AB\u76F4\u63A5\u62A5\u9519\u63D0\u793A\u3002\u8282\u70B9\u53EF\u80FD\u628A\u5B57\u7B26\u4E32\u53C2\u8003\u9644\u5728\u63D0\u793A\u8BCD\u672B\u5C3E\uFF0C\u8BF7\u4EE5 \`<Picture N>\` \u4E3A\u51C6\u3002\\n4. \u63A8\u8350\u5B8C\u6574\u516D\u6BB5\u5F0F\u63D0\u793A\u8BCD\uFF08\`subject_definitions\`\u3001\`summary\`\u3001\`retention_analysis\`\u3001\`detailed_description\`\u3001\`overall_soundscape\`\u3001\`non_diegetic_music\`\uFF09\u3002\u65E0\u5BFC\u6F14\u97F3\u9891\u8F93\u5165\u65F6\u7528 \`[reference generation]\`\uFF1B\u8981\u89D2\u8272\u8BF4\u8BDD\uFF0C\u53EF\u5728 \`detailed_description\` \u5199 \`(S1)\` \u4E0E \`<d>[English] ...</d>\`\u3002\u4E0B\u9762\u7684\u9AA8\u67B6\u6309\u5B9E\u9645\u53C2\u8003\u66FF\u6362\u5C16\u62EC\u53F7\u5185\u5BB9\uFF1A\\n\\n\`\`\`text\\nsubject_definitions:\\n<Subject 1>: The <\u89D2\u8272/\u4E3B\u4F53> from <Picture 1>, with <\u53EA\u63CF\u8FF0\u9700\u8981\u9501\u5B9A\u7684\u5916\u89C2>\u3002\\n<Subject 2>: <\u8981\u4FDD\u7559\u7684\u573A\u666F\u3001\u9053\u5177\u6216\u5C5E\u6027> from <Picture 2>.\\n\\nsummary:\\n[reference generation] A <shot size> shot of <Subject 1> <doing what>, <where, when, lighting>.\\n\\nretention_analysis:\\n<Subject 1>: fully_preserved from <Picture 1>.\\n<Subject 2>: partially_preserved from <Picture 2>.\\n\\ndetailed_description:\\n[Shot 1] <camera, composition, action, environment>. (S1) <dialogue if any> <d>[English] <spoken line></d>\\n\\noverall_soundscape:\\n<ambient sound and diegetic action sounds>.\\n\\nnon_diegetic_music:\\n<music or N/A>.\\n\`\`\`\\n\\n\u6BCF\u4E2A\u53C2\u8003\u90FD\u5E94\u5728 \`subject_definitions\` \u4E2D\u70B9\u540D\uFF1B\u53EA\u501F\u98CE\u683C\u3001\u5149\u5F71\u6216\u5C40\u90E8\u7279\u5F81\u65F6\u6539\u7528 \`partially_preserved\` / \`attribute_transfer\`\uFF0C\u4E0D\u8981\u4E00\u5F8B\u5199 \`fully_preserved\`\u3002\u53C2\u8003\u56FE\u4F1A\u5148\u7F29\u5230\u6700\u957F\u8FB9\u7EA6 0.92 \u767E\u4E07\u50CF\u7D20\uFF08\u53EA\u7F29\u5C0F\u4E0D\u653E\u5927\uFF09\u518D\u9001\u7ED9\u6A21\u578B\u3002\u53C2\u8003\u8D8A\u591A\u3001\u53C2\u8003\u56FE\u8D8A\u5927\u901A\u5E38\u8D8A\u6162\uFF1B16 GB \u663E\u5B58\u5EFA\u8BAE\u5148\u7528 1\u20133 \u5F20\u5173\u952E\u53C2\u8003\u3001480p \u6216 768p \u505A\u6D4B\u8BD5\u3002\\n\\n### \u753B\u9762\u5C3A\u5BF8\\n\\n| \u6863\u4F4D | 16:9 | 9:16 | 1:1 | 4:3 | 3:4 |\\n| --- | --- | --- | --- | --- | --- |\\n| 480p | 864\xD7480 | 480\xD7864 | 480\xD7480 | 640\xD7480 | 480\xD7640 |\\n| 768p | 1376\xD7768 | 768\xD71376 | 768\xD7768 | 1024\xD7768 | 768\xD71024 |\\n\\n### RTX 5060 Ti 16GB \u672C\u673A\u53C2\u8003\u6570\u636E\\n\\n- **FL2VA Turbo8**\uFF1A768p\u30015 \u79D2\u3001124 \u5E27\u3002Tela CLI \u51B7\u542F\u52A8\u7EA6 204 \u79D2\uFF1B\u7ECF Toonflow \u8C03\u7528\uFF08\u670D\u52A1\u5DF2\u9884\u52A0\u8F7D\u3001\u63D0\u793A\u8BCD\u547D\u4E2D\u524D\u7F00\u7F13\u5B58\uFF09Tela \u8BB0\u5F55 157.3 \u79D2\uFF0C\u663E\u5B58\u5CF0\u503C\u7EA6 13.57 GiB\u3002\u6B64\u524D\u5728 Toonflow \u7ECF ComfyUI + 8 \u6B65 Turbo \u7684\u540C\u89C4\u683C\u751F\u6210\u7EA6 528.5 \u79D2\u3002\\n- **Ref2VA Pika6**\uFF1A@@REF2VA_RESULT@@\\n\\n\u6BCF\u6B21\u8BF7\u6C42\u90FD\u4F1A\u663E\u5F0F\u6307\u5B9A\u6A21\u578B\u3001LoRA\uFF08\u5148\u6E05\u7A7A\u65E7 LoRA\uFF0C\u518D\u6302\u5F53\u524D\u6A21\u578B\u7684 Turbo8 \u6216 Pika6\uFF09\u3001\u91C7\u6837\u5668\u3001\u6B65\u6570\u3001CFG\u3001shift \u4E0E knots\uFF0C\u6240\u4EE5\u540C\u4E00\u4E2A Tela \u670D\u52A1\u91CC\u53EF\u4EE5\u5728\u4E24\u4E2A\u6A21\u578B\u95F4\u5207\u6362\uFF1B\u9996\u6B21\u5207\u5230\u67D0\u4E2A\u6A21\u578B\u6216\u9996\u6B21\u751F\u6210\u957F\u89C6\u9891\u4F1A\u5305\u542B\u52A0\u8F7D/\u7F16\u8BD1\u65F6\u95F4\u3002\u4EE5\u4E0A\u662F\u5355\u6761\u5B9E\u6D4B\uFF0C\u4E0D\u662F\u5BF9\u6240\u6709\u63D0\u793A\u8BCD\u7684\u6027\u80FD\u627F\u8BFA\u3002\\n\\n### \u8FB9\u754C\\n\\n- Ref2VA \u9002\u914D\u4EC5\u652F\u6301**\u53C2\u8003\u56FE\u7247**\uFF1B\u4E0D\u652F\u6301\u53C2\u8003\u89C6\u9891/\u53C2\u8003\u97F3\u9891/\u97F3\u9891\u9A71\u52A8\uFF08Viggle Remake \u7B49\uFF09\u3001\u9996\u5E27\u6216\u5C3E\u5E27\u4E0E\u53C2\u8003\u56FE\u6DF7\u7528\u3001\u6C34\u5370\u63A7\u5236\u3001\u81EA\u5B9A\u4E49\u989D\u5916\u53C2\u6570\u6216\u5206\u6BB5\u591A\u955C\u5934\u3002\`generateAudio: false\` \u4F1A\u88AB\u62D2\u7EDD\u3002\\n- \u8BE5 H3 \u6743\u91CD\u81EA\u5E26\u5408\u6210\u97F3\u9891\u80FD\u529B\uFF1B\u97F3\u9891\u5185\u5BB9\u3001\u65F6\u957F\u4EE5\u6A21\u578B\u5B9E\u9645\u8F93\u51FA\u4E3A\u51C6\u3002\u753B\u9762\u3001\u58F0\u97F3\u4E0E\u8096\u50CF\u6743\u7B49\u8BF7\u9075\u5B88 Tela \u4E0E\u5404\u6A21\u578B\u6743\u91CD\u8BB8\u53EF\u53CA\u5F53\u5730\u6CD5\u89C4\u3002\\n- \u4EFB\u52A1\u6700\u957F\u7B49\u5F85 90 \u5206\u949F\uFF1B\u53D6\u6D88\u6216\u8D85\u65F6\u4F1A\u5C3D\u529B\u5411 Tela \u53D1\u9001 \`DELETE /v1/videos/{\u4EFB\u52A1}\` \u53D6\u6D88\u3002\u82E5 Tela \u5DF2\u8FDB\u5165\u4E0D\u53EF\u53D6\u6D88\u9636\u6BB5\uFF0C\u670D\u52A1\u4F1A\u8FD4\u56DE\u51B2\u7A81\uFF0C\u9700\u7528 \`telaLogs\` \u67E5\u72B6\u6001\u3002\\n- \u63D0\u793A\u8BCD\u4E0E\u6A21\u578B\u8BF4\u660E\u89C1 Tela \u5B98\u65B9\u6587\u6863\uFF1B\u672C\u4F9B\u5E94\u5546\u4E0D\u81EA\u5E26 Tela \u7A0B\u5E8F\u6216\u6743\u91CD\u3002\\n",
+  rules: [],
+  models: [
+    {
+      id: "h3Fl2vaTurbo8",
+      label: "MiniMax H3 Turbo8\uFF08\u5E26\u539F\u751F\u97F3\u9891\uFF09",
+      type: "video",
+      mode: ["text", "endFrameOptional", "startFrameOptional"],
+      audio: true,
+      durationResolutionMap: [{
+        duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        resolution: ["480p", "768p"],
+        ratio: ["16:9", "9:16", "1:1", "4:3", "3:4"],
+      }],
+    },
+    {
+      id: "h3Ref2vaPika6",
+      label: "MiniMax H3 Ref2VA Pika6\uFF08\u53C2\u8003\u4E3B\u4F53 \xB7 \u539F\u751F\u97F3\u9891\uFF09",
+      type: "video",
+      mode: [["imageReference:16"]],
+      audio: true,
+      durationResolutionMap: [{
+        duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        resolution: ["480p", "768p"],
+        ratio: ["16:9", "9:16", "1:1", "4:3", "3:4"],
+      }],
+    },
+  ],
+
+  async generateVideo(request) {
+    const parentSignal = this.signal;
+    const signal = parentSignal
+      ? AbortSignal.any([AbortSignal.timeout(TASK_TIMEOUT_MS), parentSignal])
+      : AbortSignal.timeout(TASK_TIMEOUT_MS);
+    let jobId;
+    let finished = false;
+
+    try {
+      signal.throwIfAborted();
+      const plan = validateRequest(request);
+      const frames = alignedFrameCount(plan.duration);
+      const seed = randomSeed();
+      const first = plan.firstFrame ? await readInputImageBytes(plan.firstFrame, "\u9996\u5E27", signal, this) : null;
+      const last = plan.lastFrame ? await readInputImageBytes(plan.lastFrame, "\u5C3E\u5E27", signal, this) : null;
+      const references = [];
+      for (let index = 0; index < plan.referenceImages.length; index += 1) {
+        references.push(await readInputImageBytes(plan.referenceImages[index], "\u53C2\u8003\u56FE " + (index + 1), signal, this));
+      }
+
+      const payload = {
+        prompt: plan.prompt,
+        model: plan.spec.checkpoint,
+        size: plan.width + "x" + plan.height,
+        frames,
+        seed,
+        audio: "generate",
+        // \u6240\u6709\u6309\u6A21\u578B\u800C\u53D8\u7684\u53C2\u6570\u90FD\u653E\u5728 options \u4E2D\uFF0C\u5E76\u5728\u540C\u4E00\u8BF7\u6C42\u91CC\u5B8C\u6574\u8BBE\u7F6E\uFF1A
+        // \u9876\u5C42 steps \u4F1A\u6E05\u6389 knots\uFF0C\u6240\u4EE5 steps/sampler/knots \u4E00\u8D77\u8D70 options\uFF0C\u907F\u514D\u7EE7\u627F\u4E0A\u4E00\u4E2A\u6A21\u578B\u7684\u8C03\u5EA6\u3002
+        options: [
+          "lora=none",
+          "lora=" + plan.spec.lora + ":1.0:" + plan.spec.loraApply,
+          "sampler=" + plan.spec.sampler,
+          "steps=" + plan.spec.steps,
+          "cfg=1.0",
+          "shift=" + plan.spec.shift,
+          "knots=" + plan.spec.knots,
+        ],
+      };
+      if (plan.spec.reference) {
+        payload.refs = references.map(image => ({ data: toDataUri(image), size: REF2V_IMAGE_SIZE }));
+      } else {
+        if (first) payload.first_frame = toDataUri(first);
+        if (last) payload.last_frame = toDataUri(last);
+      }
+
+      let response;
+      try {
+        response = await this.tool.fetch(TELA_BASE_URL + "/v1/videos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal,
+        });
+      } catch (error) {
+        if (signal.aborted) throw signal.reason ?? error;
+        throw new Error("\u65E0\u6CD5\u8FDE\u63A5\u672C\u5730 Tela \u670D\u52A1\uFF08" + TELA_BASE_URL + "\uFF09\u3002\u8BF7\u786E\u8BA4\u5DF2\u542F\u52A8 Tela \u670D\u52A1\uFF1A\u53EF\u5728 Toonflow \u4E2D\u8FD0\u884C telaForToonflow \u7684 telaStatus / telaStart\uFF0C\u6216\u68C0\u67E5\u670D\u52A1\u8BBE\u7F6E\u3002");
+      }
+      if (!response.ok) {
+        const detail = await responseMessage(response);
+        throw mediaTaskFailed("Tela \u62D2\u7EDD\u4E86\u89C6\u9891\u751F\u6210\u8BF7\u6C42\uFF08HTTP " + response.status + "\uFF09" + (detail ? "\uFF1A" + detail : "\u3002"));
+      }
+      let accepted;
+      try {
+        accepted = await response.json();
+      } catch {
+        throw mediaTaskFailed("Tela \u63A5\u5355\u54CD\u5E94\u4E0D\u662F\u6709\u6548 JSON\uFF1B\u8BF7\u67E5\u770B Tela \u670D\u52A1\u65E5\u5FD7\u3002");
+      }
+      if (!accepted || typeof accepted.id !== "string" || !accepted.id) {
+        throw mediaTaskFailed("Tela \u63A5\u5355\u54CD\u5E94\u7F3A\u5C11\u4EFB\u52A1 ID\uFF08id\uFF09\uFF1B\u8BF7\u67E5\u770B Tela \u670D\u52A1\u65E5\u5FD7\u3002");
+      }
+      jobId = accepted.id;
+
+      while (true) {
+        signal.throwIfAborted();
+        let state;
+        try {
+          const poll = await this.tool.fetch(TELA_BASE_URL + "/v1/videos/" + encodeURIComponent(jobId), { method: "GET", signal });
+          if (!poll.ok) {
+            const detail = await responseMessage(poll);
+            if (poll.status >= 500 || poll.status === 408 || poll.status === 429) throw new Error("Tela \u6682\u65F6\u4E0D\u53EF\u7528");
+            throw mediaTaskFailed("\u67E5\u8BE2 Tela \u4EFB\u52A1\u5931\u8D25\uFF08HTTP " + poll.status + "\uFF09" + (detail ? "\uFF1A" + detail : "\u3002"));
+          }
+          state = await poll.json();
+        } catch (error) {
+          if (signal.aborted || error?.code === "MEDIA_TASK_FAILED") throw error;
+          // \u6682\u65F6\u65AD\u7F51\u3001\u8FDB\u7A0B\u5FD9\u6216 5xx\uFF1A\u4FDD\u7559\u4EFB\u52A1 ID\uFF0C\u7EE7\u7EED\u91CD\u8BD5\u76F4\u5230\u5B8C\u6210\u6216\u8D85\u65F6\u3002
+        }
+
+        if (state) {
+          const status = typeof state.status === "string" ? state.status.toLowerCase() : "";
+          if (status === "completed" || status === "succeeded" || status === "success") {
+            finished = true;
+            return [{
+              mediaType: "video",
+              type: "url",
+              url: TELA_BASE_URL + "/v1/videos/" + encodeURIComponent(jobId) + "/content",
+              mimeType: "video/mp4",
+            }];
+          }
+          if (status === "failed" || status === "cancelled" || status === "canceled") {
+            finished = true;
+            const message = typeof state.error === "string" ? state.error : state.error?.message ? JSON.stringify(state.error.message) : "Tela \u672A\u63D0\u4F9B\u9519\u8BEF\u8BE6\u60C5";
+            throw mediaTaskFailed("Tela \u751F\u6210\u5931\u8D25\uFF08job " + jobId + "\uFF09\uFF1A" + message);
+          }
+        }
+        await waitForPoll(signal);
+      }
+    } catch (error) {
+      if (signal.aborted) {
+        if (jobId && !finished) await cancelTelaJob(this, jobId);
+        const reason = signal.reason;
+        if (parentSignal?.aborted) throw reason ?? error;
+        if (reason?.name === "TimeoutError" || error?.name === "TimeoutError") {
+          throw new Error("\u7B49\u5F85\u672C\u5730 Tela \u751F\u6210\u8D85\u65F6\uFF0890 \u5206\u949F\uFF0Cjob " + (jobId ?? "\u672A\u77E5") + "\uFF09\u3002\u5DF2\u5C3D\u529B\u8BF7\u6C42\u53D6\u6D88\u8BE5\u4EFB\u52A1\uFF1B\u53EF\u5728 Tela \u670D\u52A1\u6216\u65E5\u5FD7\u4E2D\u786E\u8BA4\u3002");
+        }
+        throw reason ?? error;
+      }
+      throw error;
+    }
+  },
+};
+`;var ae=`// Tela CLI bridge for telaForToonflow. Runs under Toonflow's bundled Bun runtime.
+// Tela v0.6.1 serve can fail reference-image jobs in admission::Ledger::refresh;
+// this bridge launches the official one-shot CLI for each generation instead.
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+
+const flags = {};
+for (let i = 2; i < process.argv.length; i += 2) flags[process.argv[i].replace(/^--/, "")] = process.argv[i + 1];
+const port = Number(flags.port);
+const exe = flags.exe;
+const modelsDir = flags.models;
+const ffmpegDir = flags.ffmpeg;
+const textQuant = flags["text-quant"] || "nvfp4a8";
+const spark = flags.spark || "on";
+const logFile = flags.log;
+const workRoot = flags.work;
+if (!port || !exe || !modelsDir || !logFile || !workRoot) {
+  console.error("telaCliBridge: missing required arguments");
+  process.exit(2);
+}
+fs.mkdirSync(workRoot, { recursive: true });
+
+function log(message) {
+  try { fs.appendFileSync(logFile, \`[bridge \${new Date().toISOString()}] \${message}\\n\`, "utf8"); } catch {}
+}
+function sendJson(res, status, body) {
+  const data = Buffer.from(JSON.stringify(body));
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": data.length, "Cache-Control": "no-store" });
+  res.end(data);
+}
+function readBody(req, limit = 256 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", chunk => {
+      size += chunk.length;
+      if (size > limit) { reject(new Error("request body too large")); req.destroy(); return; }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+const jobs = new Map();
+const queue = [];
+let active = null;
+let stopping = false;
+
+function publicJob(job) {
+  const now = Date.now();
+  const start = job.startedAt ?? job.createdAt;
+  const end = job.completedAt ?? now;
+  return {
+    id: job.id, object: "video", model: job.model, status: job.status, progress: job.progress,
+    frames: job.frames, created_at: Math.floor(job.createdAt / 1000), started_at: job.startedAt ? Math.floor(job.startedAt / 1000) : null,
+    completed_at: job.completedAt ? Math.floor(job.completedAt / 1000) : null,
+    elapsed_s: (end - start) / 1000,
+    error: job.error ? { code: "server_error", message: job.error } : null,
+  };
+}
+function finish(job, status, error) {
+  job.status = status;
+  job.completedAt = Date.now();
+  job.error = error || null;
+  if (status === "completed") job.progress = 100;
+  log(\`job \${job.id} \${status}\${error ? ": " + error : ""} elapsed_s=\${((job.completedAt - job.startedAt) / 1000).toFixed(1)}\`);
+}
+function decodeDataUri(value) {
+  if (typeof value !== "string" || !value.startsWith("data:")) throw new Error("reference is not a data URI");
+  const comma = value.indexOf(",");
+  if (comma < 0) throw new Error("reference data URI has no payload");
+  const header = value.slice(5, comma);
+  const mime = header.split(";")[0] || "application/octet-stream";
+  const body = value.slice(comma + 1);
+  const bytes = header.includes(";base64") ? Buffer.from(body, "base64") : Buffer.from(decodeURIComponent(body), "utf8");
+  if (!bytes.length) throw new Error("reference data URI is empty");
+  const ext = mime === "image/png" ? ".png" : mime === "image/jpeg" ? ".jpg" : mime === "image/webp" ? ".webp" : ".bin";
+  return { bytes, ext };
+}
+function toCliRefs(value, dir, prefix) {
+  if (!Array.isArray(value)) return [];
+  const paths = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const item = value[index];
+    if (!item || typeof item !== "object") throw new Error("reference entry is invalid");
+    const image = decodeDataUri(item.data);
+    const file = path.join(dir, \`\${prefix}-\${index + 1}\${image.ext}\`);
+    fs.writeFileSync(file, image.bytes);
+    paths.push({ file, size: typeof item.size === "string" ? item.size : "" });
+  }
+  return paths;
+}
+function buildArgs(job, request) {
+  const args = ["render", "--models", modelsDir, "--checkpoint", job.model,
+    "--quant", "dit=int8", "--quant", \`text=\${textQuant}\`, "--quant", "vae-video-dec=int8",
+    "--spark", spark, "--preview", "off", "--vram-budget", "auto"];
+  const options = Array.isArray(request.options) ? request.options : [];
+  for (const option of options) {
+    if (typeof option !== "string") continue;
+    const eq = option.indexOf("=");
+    if (eq <= 0) continue;
+    const key = option.slice(0, eq);
+    const value = option.slice(eq + 1);
+    if (key === "lora") { if (value.toLowerCase() !== "none" && value) args.push("--lora", value); }
+    else if (key === "sampler") args.push("--sampler", value);
+    else if (key === "steps") args.push("--steps", value);
+    else if (key === "cfg") args.push("--cfg", value);
+    else if (key === "shift") args.push("--shift", value);
+    else if (key === "knots") args.push("--knots", value);
+  }
+  for (const image of job.firstFrames) args.push("--first-frame", image);
+  for (const image of job.lastFrames) args.push("--last-frame", image);
+  for (const ref of job.refs) args.push("--ref", ref.size ? \`\${ref.file}:\${ref.size}\` : ref.file);
+  if (typeof request.size === "string" && /^\\d+x\\d+$/.test(request.size)) args.push("--size", request.size);
+  if (Number.isInteger(request.frames) && request.frames > 0) args.push("--frames", String(request.frames));
+  if (request.seed !== undefined && request.seed !== null) args.push("--seed", String(request.seed));
+  if (typeof request.audio === "string" && request.audio) args.push("--audio", request.audio);
+  args.push("--prompt", "@" + job.promptFile, "-o", job.outputFile);
+  return args;
+}
+function runNext() {
+  if (active || stopping) return;
+  const job = queue.shift();
+  if (!job) return;
+  active = job;
+  job.startedAt = Date.now();
+  job.status = "running";
+  job.progress = 1;
+  let tail = "";
+  let args;
+  try { args = buildArgs(job, job.request); } catch (error) { active = null; finish(job, "failed", String(error?.message ?? error)); runNext(); return; }
+  log(\`job \${job.id} launching CLI model=\${job.model} frames=\${job.frames}\`);
+  const env = { ...process.env };
+  const inheritedPath = Object.keys(env).filter(key => key.toLowerCase() === "path").map(key => env[key]).find(value => typeof value === "string") ?? "";
+  for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key];
+  env.PATH = [ffmpegDir, path.dirname(exe), inheritedPath].filter(Boolean).join(path.delimiter);
+  env.TELA_MODELS = modelsDir;
+  let child;
+  try {
+    child = spawn(exe, args, { cwd: workRoot, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (error) { active = null; finish(job, "failed", String(error?.message ?? error)); runNext(); return; }
+  job.child = child;
+  const logFd = fs.openSync(logFile, "a");
+  const consume = chunk => {
+    try { fs.writeSync(logFd, chunk); } catch {}
+    tail = (tail + chunk.toString("utf8")).slice(-4000);
+    const matches = [...tail.matchAll(/step\\s+(\\d+)\\s*\\/\\s*(\\d+)/gi)];
+    if (matches.length) { const m = matches[matches.length - 1]; const v = Math.round(Number(m[1]) / Math.max(1, Number(m[2])) * 95); if (v > job.progress) job.progress = Math.min(95, v); }
+  };
+  child.stdout.on("data", consume);
+  child.stderr.on("data", consume);
+  child.on("error", error => { job.spawnError = String(error?.message ?? error); });
+  child.on("close", (code, signal) => {
+    try { fs.closeSync(logFd); } catch {}
+    job.child = null;
+    active = null;
+    if (job.status === "cancelled") {
+      job.completedAt = job.completedAt || Date.now();
+      log(\`job \${job.id} cancelled child_code=\${code} signal=\${signal}\`);
+      if (stopping) setTimeout(() => process.exit(0), 150).unref?.();
+      runNext();
+      return;
+    }
+    let ok = false;
+    try { ok = code === 0 && fs.statSync(job.outputFile).size > 0; } catch {}
+    if (ok) finish(job, "completed");
+    else {
+      let message = job.spawnError || \`Tela CLI exited with code \${code}\${signal ? " (" + signal + ")" : ""}\`;
+      const useful = tail.split(/\\r?\\n/).map(s => s.trim()).filter(s => s && !s.startsWith("[") && !s.startsWith("render \xB7") && !s.startsWith("clip ")).slice(-3).join(" | ");
+      if (useful) message += ": " + useful.slice(0, 1200);
+      finish(job, "failed", message);
+    }
+    runNext();
+  });
+}
+
+function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  for (const job of queue.splice(0)) { job.status = "cancelled"; job.completedAt = Date.now(); }
+  try { server.close(); } catch {}
+  if (active?.child) {
+    const child = active.child;
+    active.status = "cancelled";
+    active.completedAt = Date.now();
+    try { child.kill("SIGTERM"); } catch {}
+    setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 3000).unref?.();
+    setTimeout(() => process.exit(0), 5500).unref?.();
+  } else {
+    setTimeout(() => process.exit(0), 300).unref?.();
+  }
+}
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
+process.on("uncaughtException", error => { log(\`uncaughtException: \${error?.stack ?? error}\`); });
+process.on("unhandledRejection", error => { log(\`unhandledRejection: \${error?.stack ?? error}\`); });
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    const pathname = url.pathname;
+    if (req.method === "GET" && pathname === "/health") {
+      return sendJson(res, 200, { ok: true, ready: true, status: "ok", version: "0.6.1", implementation: "tela-cli-bridge", jobs_in_progress: active ? 1 : 0, jobs_queued: queue.length, jobs_total: jobs.size, vram_loaded: false });
+    }
+    if (req.method === "GET" && pathname === "/readyz") return sendJson(res, 200, { ready: true });
+    if (req.method === "POST" && pathname === "/__bridge/shutdown") { sendJson(res, 200, { stopping: true }); setImmediate(shutdown); return; }
+    if (req.method === "POST" && pathname === "/v1/videos") {
+      const raw = await readBody(req);
+      let request;
+      try { request = JSON.parse(raw.toString("utf8")); } catch { return sendJson(res, 400, { error: { message: "request body is not valid JSON" } }); }
+      if (!request || typeof request !== "object" || typeof request.prompt !== "string" || !request.prompt.trim() || typeof request.model !== "string" || !request.model.trim()) {
+        return sendJson(res, 400, { error: { message: "prompt and model are required" } });
+      }
+      const id = "vid_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10);
+      const dir = path.join(workRoot, "jobs", id);
+      fs.mkdirSync(dir, { recursive: true });
+      const promptFile = path.join(dir, "prompt.txt");
+      fs.writeFileSync(promptFile, request.prompt, "utf8");
+      let refs = [];
+      let firstFrames = [];
+      let lastFrames = [];
+      try {
+        refs = toCliRefs(request.refs, dir, "ref");
+        firstFrames = toCliRefs(request.first_frame ? [request.first_frame] : [], dir, "first").map(item => item.file);
+        lastFrames = toCliRefs(request.last_frame ? [request.last_frame] : [], dir, "last").map(item => item.file);
+      } catch (error) { return sendJson(res, 400, { error: { message: String(error?.message ?? error) } }); }
+      const job = { id, request, model: request.model, frames: Number(request.frames) || 0, promptFile, outputFile: path.join(dir, "output.mp4"), refs, firstFrames, lastFrames,
+        status: "queued", progress: 0, createdAt: Date.now(), startedAt: null, completedAt: null, error: null, child: null };
+      jobs.set(id, job);
+      queue.push(job);
+      log(\`job \${id} queued model=\${job.model} frames=\${job.frames} refs=\${refs.length}\`);
+      runNext();
+      return sendJson(res, 202, publicJob(job));
+    }
+    if (pathname.startsWith("/v1/videos/")) {
+      const parts = pathname.slice("/v1/videos/".length).split("/");
+      const id = decodeURIComponent(parts[0] || "");
+      const job = jobs.get(id);
+      if (!job) return sendJson(res, 404, { error: { message: "video job not found" } });
+      if (req.method === "GET" && parts.length === 1) return sendJson(res, 200, publicJob(job));
+      if (req.method === "GET" && parts.length === 2 && parts[1] === "content") {
+        if (job.status !== "completed") return sendJson(res, 409, { error: { message: "video is not completed" } });
+        let stat;
+        try { stat = fs.statSync(job.outputFile); } catch { return sendJson(res, 404, { error: { message: "output file is missing" } }); }
+        const range = req.headers.range;
+        if (range) {
+          const match = /^bytes=(\\d*)-(\\d*)$/.exec(range);
+          if (match) {
+            const start = match[1] ? Number(match[1]) : 0;
+            const end = match[2] ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
+            if (start <= end && start < stat.size) {
+              res.writeHead(206, { "Content-Type": "video/mp4", "Content-Length": end - start + 1, "Content-Range": \`bytes \${start}-\${end}/\${stat.size}\`, "Accept-Ranges": "bytes" });
+              return fs.createReadStream(job.outputFile, { start, end }).pipe(res);
+            }
+          }
+        }
+        res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": stat.size, "Accept-Ranges": "bytes", "Cache-Control": "no-store" });
+        return fs.createReadStream(job.outputFile).pipe(res);
+      }
+      if (req.method === "DELETE" && parts.length === 1) {
+        if (job.status === "queued") { const at = queue.indexOf(job); if (at >= 0) queue.splice(at, 1); job.status = "cancelled"; job.completedAt = Date.now(); return sendJson(res, 200, publicJob(job)); }
+        if (job.status === "running") { job.status = "cancelled"; job.completedAt = Date.now(); try { job.child?.kill("SIGTERM"); } catch {} return sendJson(res, 200, publicJob(job)); }
+        return sendJson(res, 200, publicJob(job));
+      }
+    }
+    return sendJson(res, 404, { error: { message: "not found" } });
+  } catch (error) {
+    log(\`request error: \${error?.stack ?? error}\`);
+    if (!res.headersSent) sendJson(res, 500, { error: { message: String(error?.message ?? error) } });
+    else { try { res.end(); } catch {} }
+  }
+});
+server.requestTimeout = 0;
+server.headersTimeout = 0;
+server.on("error", error => { log(\`server error: \${error?.stack ?? error}\`); process.exit(1); });
+server.listen(port, "127.0.0.1", () => log(\`listening on 127.0.0.1:\${port}; exe=\${exe}; models=\${modelsDir}; text=\${textQuant}; spark=\${spark}\`));
+`;var ie=`import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+import { createHash } from "node:crypto";
+
+const serviceVersion = "1.0.0";
+const port = Number(process.env.TELA_MODEL_PORT || 18766);
+const runtimeDir = path.resolve(process.env.TELA_FOR_TOONFLOW_HOME || path.join(os.homedir(), ".telaForToonflow"));
+fs.mkdirSync(runtimeDir, { recursive: true });
+const statePath = path.join(runtimeDir, "model-service-state.json");
+let modelsDir = path.resolve(process.env.TELA_MODELS || path.join(os.homedir(), ".tela", "models"));
+let textQuant = process.env.TELA_TEXT_QUANT || "nvfp4a8";
+if (!["nvfp4a8", "int8", "auto"].includes(textQuant)) textQuant = "nvfp4a8";
+const clientHeader = "x-tela-model-client";
+const maxConnections = 2;
+
+const catalog = [
+  { id: "fl2vInt8", name: "FL2VA \u4E3B\u6A21\u578B \xB7 INT8", role: "\u89C6\u9891\u4E3B\u6A21\u578B", folder: "diffusion_models", filename: "minimax_h3_fl2va_pruned_int8_convrot.safetensors", bytes: 20970379616, sha256: "e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a", groups: ["all", "fl2v"], description: "\u6587\u751F\u89C6\u9891 / \u9996\u5C3E\u5E27\u751F\u6210\u30028 \u6B65 Turbo\uFF0C\u9002\u5408 768p \u4E0E 480p\u3002", optional: false },
+  { id: "ref2vInt8", name: "Ref2VA \u4E3B\u6A21\u578B \xB7 INT8", role: "\u53C2\u8003\u4E3B\u4F53\u6A21\u578B", folder: "diffusion_models", filename: "minimax_h3_ref2va_pruned_int8_convrot.safetensors", bytes: 20970379616, sha256: "9255f52b6677845ad238f20dfaafa94727053694127ab7f255c048f0f9365779", groups: ["all", "ref2va"], description: "\u6700\u591A 16 \u5F20\u53C2\u8003\u56FE\uFF1A\u9501\u5B9A\u89D2\u8272\u3001\u573A\u666F\u6216\u9053\u5177\u5916\u89C2\u3002\u914D Pika6 LoRA\u3002", optional: false },
+  { id: "textNvfp4", name: "\u6587\u672C\u7F16\u7801\u5668 \xB7 NVFP4-AWQ", role: "\u6587\u672C\u7F16\u7801\u5668", folder: "text_encoders", filename: "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", bytes: 15687142551, sha256: "35a88d51044231fe332301d7a62aa81e3f2cba62febeb446e2c1e3e0ef76f2c6", groups: ["all", "text"], description: "Blackwell \u7A00\u758F\u52A0\u901F\u7248\u672C\u3002\u5F53\u524D nvfp4a8 / auto \u914D\u7F6E\u4F7F\u7528\u5B83\u3002", optional: false },
+  { id: "textInt8", name: "\u6587\u672C\u7F16\u7801\u5668 \xB7 INT8", role: "\u6587\u672C\u7F16\u7801\u5668", folder: "text_encoders", filename: "qwen3vl_32b_minimax_h3_int8_convrot.safetensors", bytes: 27141342152, sha256: "bc2ced0fbea64757fa9acddccfc0b3f4819d1dcf1da6c124d690d368be283923", groups: ["all", "text"], description: "\u53EF\u9009\u7684 INT8 \u6587\u672C\u7F16\u7801\u5668\u3002\u53EA\u6709\u628A\u63D2\u4EF6 textQuant \u6539\u4E3A int8 \u624D\u9700\u8981\u3002", optional: true },
+  { id: "videoVae", name: "\u89C6\u9891 VAE \xB7 INT8", role: "\u516C\u5171\u7EC4\u4EF6", folder: "vae", filename: "minimax_h3_video_vae_int8_convrot.safetensors", bytes: 2811065184, sha256: "52a2c8c73583c86e4f41cdcce3a6ad0ea562987bc0bf3d60a0cef5f5c8e60c0e", groups: ["all", "fl2v", "ref2va"], description: "\u628A\u89C6\u9891\u6F5C\u53D8\u91CF\u89E3\u7801\u6210\u753B\u9762\u3002FL2VA \u4E0E Ref2VA \u5171\u7528\u3002", optional: false },
+  { id: "audioVae", name: "\u97F3\u9891 VAE \xB7 FP32", role: "\u516C\u5171\u7EC4\u4EF6", folder: "vae", filename: "minimax_h3_audio_vae_fp32.safetensors", bytes: 605254808, sha256: "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48", groups: ["all", "fl2v", "ref2va"], description: "\u628A\u6A21\u578B\u751F\u6210\u7684\u539F\u751F\u8BED\u97F3\u3001\u73AF\u5883\u58F0\u89E3\u7801\u6210\u97F3\u8F68\u3002\u5171\u7528\u3002", optional: false },
+  { id: "turbo8Fl2v", name: "FL2VA 8 \u6B65 Turbo LoRA", role: "FL2VA \u52A0\u901F", folder: "loras", filename: "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors", bytes: 1956193000, sha256: "2339acdf19bfe123f46b971ea35d367a84adb85de43627e1eceafa5a5b2b111e", groups: ["all", "fl2v"], description: "FL2VA \u7684\u5B98\u65B9 8 \u6B65\u84B8\u998F LoRA\uFF0C\u63D2\u4EF6\u4F1A\u81EA\u52A8\u4EE5 fold \u65B9\u5F0F\u52A0\u8F7D\u3002", optional: false },
+  { id: "pikaRef2v", name: "Pika6 Ref2VA LoRA", role: "Ref2VA \u52A0\u901F", folder: "loras", filename: "pika_h3_flex_ref2va_v1_bf16.safetensors", bytes: 1956172304, sha256: "de3745ceb7d8d5c20898dd8fa3a05f1c0b00089ccd55297b2a8bab95c766b0e0", groups: ["all", "ref2va"], description: "Ref2VA \u7684 6 \u6B65\u91C7\u6837 LoRA\u3002\u5DF2\u5B9E\u6D4B\u540C\u65F6\u53C2\u8003\u4E3B\u89D2\u4E0E\u9053\u5177\u3002", optional: false }
+];
+const categories = [
+  { id: "all", label: "\u5168\u90E8" },
+  { id: "fl2v", label: "FL2VA" },
+  { id: "ref2va", label: "Ref2VA" },
+  { id: "text", label: "\u6587\u672C\u7F16\u7801\u5668" }
+];
+const sources = {
+  modelscope: { label: "ModelScope", url: (item) => "https://modelscope.cn/models/Comfy-Org/MiniMax-H3/resolve/master/" + item.folder + "/" + item.filename },
+  hfmirror: { label: "HF-Mirror", url: (item) => "https://hf-mirror.com/Comfy-Org/MiniMax-H3/resolve/main/" + item.folder + "/" + item.filename + "?download=true" }
+};
+const tasks = [];
+const verified = {};
+const activeRuns = new Map();
+let stopping = false;
+let saveTimer = null;
+
+function log(...args) { console.log(new Date().toISOString(), ...args); }
+function itemById(id) { return catalog.find((item) => item.id === id); }
+function taskById(id) { return tasks.find((task) => task.id === id); }
+function targetPath(item) { return path.join(modelsDir, item.folder, item.filename); }
+function partPath(item) { return targetPath(item) + ".part"; }
+function currentTextId() { return textQuant === "int8" ? "textInt8" : "textNvfp4"; }
+function requiredIds() { return ["fl2vInt8", "ref2vInt8", currentTextId(), "videoVae", "audioVae", "turbo8Fl2v", "pikaRef2v"]; }
+function isActive(task) { return ["queued", "downloading", "verifying"].includes(task.status); }
+function publicTask(task) {
+  const copy = { ...task };
+  if (copy.totalBytes > 0 && copy.downloadedBytes > 0) copy.progress = Math.max(0, Math.min(100, copy.downloadedBytes / copy.totalBytes * 100));
+  else copy.progress = 0;
+  if (copy.status === "downloading" && copy.speedBps > 0) copy.etaSeconds = Math.max(0, Math.round((copy.totalBytes - copy.downloadedBytes) / copy.speedBps));
+  else copy.etaSeconds = null;
+  return copy;
+}
+function persist() {
+  try {
+    const temporary = statePath + ".tmp";
+    fs.writeFileSync(temporary, JSON.stringify({ version: 1, tasks, verified }, null, 2), "utf8");
+    fs.renameSync(temporary, statePath);
+  } catch (error) { log("\u72B6\u6001\u4FDD\u5B58\u5931\u8D25", error.message); }
+}
+function schedulePersist() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => { saveTimer = null; persist(); }, 1500);
+  if (saveTimer.unref) saveTimer.unref();
+}
+function loadState() {
+  try {
+    if (!fs.existsSync(statePath)) return;
+    const saved = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    if (Array.isArray(saved.tasks)) {
+      for (const task of saved.tasks) {
+        if (!task || typeof task.id !== "string" || !itemById(task.itemId)) continue;
+        if (["queued", "downloading"].includes(task.status)) { task.status = "paused"; task.resumeHint = "\u670D\u52A1\u91CD\u542F\u524D\u672A\u4E0B\u8F7D\u5B8C\uFF0C\u8FDB\u5EA6\u5DF2\u4FDD\u7559"; }
+        if (task.status === "verifying") { task.status = "failed"; task.error = "\u670D\u52A1\u91CD\u542F\uFF0C\u6821\u9A8C\u672A\u5B8C\u6210\uFF0C\u8BF7\u91CD\u8BD5"; }
+        task.speedBps = 0;
+        task.etaSeconds = null;
+        tasks.push(task);
+      }
+    }
+    if (saved.verified && typeof saved.verified === "object") Object.assign(verified, saved.verified);
+  } catch (error) { log("\u8BFB\u53D6\u5386\u53F2\u4EFB\u52A1\u5931\u8D25", error.message); }
+}
+function fileInfo(file) {
+  try { const info = fs.statSync(file); return info.isFile() ? { exists: true, bytes: info.size } : { exists: true, bytes: 0 }; }
+  catch { return { exists: false, bytes: 0 }; }
+}
+function latestDownloadTask(itemId) {
+  let found = null;
+  for (const task of tasks) {
+    if (task.kind === "download" && task.itemId === itemId) { if (!found || String(task.updatedAt) > String(found.updatedAt)) found = task; }
+  }
+  return found;
+}
+function latestTask(itemId) {
+  let found = null;
+  for (const task of tasks) { if (task.itemId === itemId && (!found || String(task.updatedAt) > String(found.updatedAt))) found = task; }
+  return found;
+}
+function mergedItem(item) {
+  const target = targetPath(item);
+  const part = partPath(item);
+  const finalInfo = fileInfo(target);
+  const partInfo = fileInfo(part);
+  const task = latestDownloadTask(item.id);
+  const activeTask = tasks.find((entry) => entry.itemId === item.id && isActive(entry));
+  const installed = finalInfo.exists && finalInfo.bytes === item.bytes;
+  let state = "missing";
+  if (installed) state = verified[item.id] === item.sha256 ? "verified" : "installed";
+  else if (finalInfo.exists) state = "invalid";
+  else if (activeTask) state = activeTask.status === "queued" ? "queued" : activeTask.kind === "verify" ? "verifying" : activeTask.status;
+  else if (task && ["paused", "failed"].includes(task.status) && partInfo.exists) state = task.status;
+  else if (partInfo.exists) state = "partial";
+  return { ...item, installed, verified: installed && verified[item.id] === item.sha256, state, required: requiredIds().includes(item.id), target, finalBytes: finalInfo.bytes, partialBytes: partInfo.bytes, task: activeTask ? publicTask(activeTask) : task ? publicTask(task) : null, sources: Object.entries(sources).map(([id, entry]) => ({ id, label: entry.label })) };
+}
+function diskInfo() {
+  try {
+    const info = fs.statfsSync(modelsDir);
+    return { freeBytes: Number(info.bavail) * Number(info.bsize || info.bavsize), totalBytes: Number(info.blocks) * Number(info.bsize || info.bavsize) };
+  } catch { return null; }
+}
+function statusPayload() {
+  const merged = catalog.map(mergedItem);
+  const required = requiredIds();
+  const requiredItems = merged.filter((item) => required.includes(item.id));
+  return {
+    service: "telaModelCenter", version: serviceVersion, pid: process.pid, startedAt,
+    modelsDir, textQuant, currentTextId: currentTextId(), requiredIds: required, categories,
+    items: merged, tasks: tasks.map(publicTask), disk: diskInfo(), updatedAt: Date.now(),
+    counts: {
+      total: merged.length, installed: merged.filter((item) => item.installed).length, verified: merged.filter((item) => item.verified).length,
+      missing: merged.filter((item) => !item.installed && !["queued", "downloading", "verifying", "paused", "failed"].includes(item.state)).length,
+      requiredMissing: requiredItems.filter((item) => !item.installed).length, requiredInstalled: requiredItems.filter((item) => item.installed).length
+    }
+  };
+}
+function createDownloadTask(item, source, resumed = false) {
+  const now = Date.now();
+  let task = tasks.find((entry) => entry.kind === "download" && entry.itemId === item.id);
+  if (!task) {
+    task = { id: "download-" + item.id, kind: "download", itemId: item.id, target: targetPath(item), source, status: "queued", totalBytes: item.bytes, downloadedBytes: fileInfo(partPath(item)).bytes, speedBps: 0, etaSeconds: null, createdAt: now, updatedAt: now, error: null };
+    tasks.push(task);
+  } else {
+    task.source = source || task.source || "modelscope";
+    task.target = targetPath(item);
+    task.totalBytes = item.bytes;
+    task.downloadedBytes = fileInfo(partPath(item)).bytes;
+    task.status = "queued";
+    task.error = null;
+    task.resumeHint = resumed ? "\u5DF2\u7EE7\u7EED\u4E0B\u8F7D" : null;
+    task.updatedAt = now;
+    task.completedAt = null;
+    task.sha256 = null;
+  }
+  if (!sources[task.source]) task.source = "modelscope";
+  persist();
+  return task;
+}
+function startDownload(itemId, source = "modelscope") {
+  const item = itemById(itemId);
+  if (!item) throw httpError(404, "\u6CA1\u6709\u8FD9\u4E2A\u6A21\u578B\uFF1A" + itemId);
+  if (!sources[source]) throw httpError(400, "\u672A\u77E5\u4E0B\u8F7D\u6E90\uFF1A" + source);
+  if (stopping) throw httpError(503, "\u6A21\u578B\u670D\u52A1\u6B63\u5728\u5173\u95ED");
+  const finalInfo = fileInfo(targetPath(item));
+  if (finalInfo.exists) {
+    if (finalInfo.bytes === item.bytes) throw httpError(409, "\u6A21\u578B\u5DF2\u7ECF\u5B89\u88C5\uFF0C\u65E0\u9700\u91CD\u590D\u4E0B\u8F7D");
+    throw httpError(409, "\u76EE\u6807\u4F4D\u7F6E\u5DF2\u6709\u5927\u5C0F\u5F02\u5E38\u7684\u6587\u4EF6\uFF0C\u8BF7\u5148\u624B\u52A8\u5904\u7406\uFF1A" + targetPath(item));
+  }
+  const existing = tasks.find((entry) => entry.itemId === itemId && isActive(entry));
+  if (existing) return existing;
+  const old = tasks.find((entry) => entry.kind === "download" && entry.itemId === itemId);
+  const task = createDownloadTask(item, source, Boolean(old && ["paused", "failed"].includes(old.status)));
+  pump();
+  return task;
+}
+function startMissing(source = "modelscope") {
+  if (!sources[source]) throw httpError(400, "\u672A\u77E5\u4E0B\u8F7D\u6E90\uFF1A" + source);
+  const started = [];
+  for (const id of requiredIds()) {
+    const item = itemById(id);
+    const info = fileInfo(targetPath(item));
+    if (info.exists && info.bytes === item.bytes) continue;
+    if (info.exists) continue;
+    if (tasks.some((task) => task.itemId === id && isActive(task))) continue;
+    const old = tasks.find((entry) => entry.kind === "download" && entry.itemId === id);
+    if (old && old.status === "paused") continue;
+    try { started.push(startDownload(id, source)); } catch (error) { log("\u521B\u5EFA\u4E0B\u8F7D\u5931\u8D25", id, error.message); }
+  }
+  return started;
+}
+function pump() {
+  if (stopping) return;
+  let running = 0;
+  for (const task of tasks) if (task.kind === "download" && task.status === "downloading") running++;
+  for (const task of tasks) {
+    if (running >= maxConnections) break;
+    if (task.kind !== "download" || task.status !== "queued") continue;
+    const item = itemById(task.itemId);
+    if (!item) continue;
+    task.status = "downloading";
+    task.updatedAt = Date.now();
+    running++;
+    runDownload(task, item).catch((error) => log("\u4E0B\u8F7D\u7EBF\u7A0B\u5F02\u5E38", task.id, error.stack || error.message));
+  }
+  persist();
+}
+function httpError(status, message) { const error = new Error(message); error.status = status; return error; }
+function parseRange(header) { const match = /^bytes (\\d+)-(\\d+)\\/(\\d+|\\*)$/i.exec(String(header || "").trim()); return match ? { start: Number(match[1]), end: Number(match[2]), total: match[3] === "*" ? null : Number(match[3]) } : null; }
+async function runDownload(task, item) {
+  const controller = new AbortController();
+  activeRuns.set(task.id, controller);
+  const part = partPath(item);
+  let handle = null;
+  let lastAt = Date.now();
+  let lastBytes = task.downloadedBytes;
+  try {
+    fs.mkdirSync(path.dirname(part), { recursive: true });
+    const partInfo = fileInfo(part);
+    if (partInfo.bytes > item.bytes) throw new Error("\u65AD\u70B9\u6587\u4EF6\u6BD4\u5B98\u65B9\u5927\u5C0F\u66F4\u5927\uFF0C\u5DF2\u505C\u6B62\uFF0C\u8BF7\u53D6\u6D88\u540E\u91CD\u8BD5");
+    let offset = partInfo.bytes;
+    task.downloadedBytes = offset;
+    task.totalBytes = item.bytes;
+    task.speedBps = 0;
+    const url = sources[task.source].url(item);
+    const headers = { "User-Agent": "tela-for-toonflow-model-center/1.0", "Accept-Encoding": "identity" };
+    if (offset > 0) headers.Range = "bytes=" + offset + "-";
+    const response = await fetch(url, { headers, redirect: "follow", signal: controller.signal });
+    if (![200, 206].includes(response.status) || !response.body) throw new Error("\u4E0B\u8F7D\u6E90\u8FD4\u56DE HTTP " + response.status);
+    let total;
+    if (response.status === 206) {
+      const range = parseRange(response.headers.get("content-range"));
+      if (!range || range.start !== offset) throw new Error("\u4E0B\u8F7D\u6E90\u8FD4\u56DE\u7684\u65AD\u70B9\u8303\u56F4\u4E0D\u6B63\u786E\uFF1A" + response.headers.get("content-range"));
+      total = range.total;
+    } else {
+      if (offset > 0) throw new Error("\u4E0B\u8F7D\u6E90\u672A\u6309\u65AD\u70B9\u7EED\u4F20\u8BF7\u6C42\u8FD4\u56DE\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u6216\u5207\u6362\u4E0B\u8F7D\u6E90");
+      total = Number(response.headers.get("content-length"));
+      if (response.headers.get("content-encoding") && response.headers.get("content-encoding") !== "identity") throw new Error("\u4E0B\u8F7D\u6E90\u542F\u7528\u4E86\u538B\u7F29\u4F20\u8F93\uFF0C\u65E0\u6CD5\u6821\u9A8C\u65AD\u70B9\uFF0C\u8BF7\u5207\u6362\u4E0B\u8F7D\u6E90");
+    }
+    if (!Number.isFinite(total) || total !== item.bytes) throw new Error("\u8FDC\u7A0B\u6587\u4EF6\u5927\u5C0F " + total + " \u4E0E\u5B98\u65B9\u76EE\u5F55 " + item.bytes + " \u4E0D\u7B26\uFF0C\u5DF2\u62D2\u7EDD\u5199\u5165");
+    task.sourceTotalBytes = total;
+    task.status = "downloading";
+    task.updatedAt = Date.now();
+    handle = await fs.promises.open(part, "a");
+    let received = 0;
+    const reader = response.body.getReader();
+    while (true) {
+      if (task.status !== "downloading" || stopping) break;
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      const bytes = Buffer.from(chunk.value);
+      if (!bytes.length) continue;
+      if (offset + received + bytes.length > total) { try { await reader.cancel(); } catch {} throw new Error("\u4E0B\u8F7D\u6E90\u8FD4\u56DE\u7684\u6570\u636E\u8D85\u8FC7\u58F0\u660E\u5927\u5C0F\uFF0C\u5DF2\u505C\u6B62"); }
+      await handle.write(bytes, 0, bytes.length);
+      received += bytes.length;
+      task.downloadedBytes = offset + received;
+      task.updatedAt = Date.now();
+      const now = Date.now();
+      if (now - lastAt >= 750) {
+        const instant = (task.downloadedBytes - lastBytes) * 1000 / (now - lastAt);
+        task.speedBps = task.speedBps > 0 ? task.speedBps * 0.65 + instant * 0.35 : instant;
+        lastAt = now;
+        lastBytes = task.downloadedBytes;
+        schedulePersist();
+      }
+    }
+    if (task.status !== "downloading") return;
+    await handle.close(); handle = null;
+    if (task.downloadedBytes !== total) throw new Error("\u8FDE\u63A5\u63D0\u524D\u7ED3\u675F\uFF0C\u5DF2\u4FDD\u5B58 " + task.downloadedBytes + " \u5B57\u8282\uFF0C\u53EF\u7EE7\u7EED\u7EED\u4F20");
+    task.status = "verifying";
+    task.phaseLabel = "\u4E0B\u8F7D\u5B8C\u6210\uFF0C\u6B63\u5728\u6821\u9A8C SHA-256";
+    task.speedBps = 0;
+    task.updatedAt = Date.now();
+    const digest = await hashFile(part, () => {
+      task.phaseLabel = "\u6B63\u5728\u6821\u9A8C SHA-256";
+      task.updatedAt = Date.now();
+    });
+    if (digest !== item.sha256) {
+      fs.rmSync(part, { force: true });
+      throw new Error("SHA-256 \u4E0E\u5B98\u65B9\u6587\u4EF6\u4E0D\u4E00\u81F4\uFF0C\u635F\u574F\u7684\u7F13\u5B58\u5DF2\u6E05\u9664\uFF0C\u8BF7\u91CD\u65B0\u4E0B\u8F7D");
+    }
+    if (fileInfo(targetPath(item)).exists) throw new Error("\u76EE\u6807\u6587\u4EF6\u5728\u4E0B\u8F7D\u671F\u95F4\u51FA\u73B0\uFF0C\u5DF2\u4FDD\u7559\u6821\u9A8C\u901A\u8FC7\u7684\u7F13\u5B58\uFF0C\u8BF7\u624B\u5DE5\u6838\u5BF9\uFF1A" + part);
+    fs.renameSync(part, targetPath(item));
+    verified[item.id] = digest;
+    task.status = "completed";
+    task.downloadedBytes = total;
+    task.sha256 = digest;
+    task.completedAt = Date.now();
+    task.updatedAt = Date.now();
+    task.error = null;
+    delete task.phaseLabel;
+    log("\u4E0B\u8F7D\u5B8C\u6210\u5E76\u6821\u9A8C", item.id, digest);
+  } catch (error) {
+    if (handle) { try { await handle.close(); } catch {} }
+    if (task.status === "paused" || task.status === "cancelled") { /* \u7528\u6237\u64CD\u4F5C\uFF0C\u4E0D\u8BB0\u5931\u8D25 */ }
+    else {
+      task.status = "failed";
+      task.error = error.name === "AbortError" ? "\u4E0B\u8F7D\u8FDE\u63A5\u4E2D\u65AD\uFF0C\u53EF\u7EE7\u7EED\u7EED\u4F20" : (error.message || String(error));
+      task.updatedAt = Date.now();
+      task.speedBps = 0;
+      log("\u4E0B\u8F7D\u5931\u8D25", item.id, task.error);
+    }
+  } finally {
+    activeRuns.delete(task.id);
+    persist();
+    if (!stopping) pump();
+  }
+}
+async function hashFile(file, onChunk) {
+  const hash = createHash("sha256");
+  const stream = fs.createReadStream(file, { highWaterMark: 4 * 1024 * 1024 });
+  let bytes = 0;
+  for await (const chunk of stream) { hash.update(chunk); bytes += chunk.length; if (onChunk) onChunk(bytes); }
+  if (bytes !== fileInfo(file).bytes) throw new Error("\u6587\u4EF6\u8BFB\u53D6\u957F\u5EA6\u53D8\u5316\uFF0C\u8BF7\u91CD\u8BD5\u6821\u9A8C");
+  return hash.digest("hex");
+}
+function pauseDownload(id) {
+  const task = taskById(id);
+  if (!task || task.kind !== "download") throw httpError(404, "\u6CA1\u6709\u8FD9\u4E2A\u4E0B\u8F7D\u4EFB\u52A1");
+  if (!["queued", "downloading"].includes(task.status)) throw httpError(409, "\u5F53\u524D\u4EFB\u52A1\u4E0D\u80FD\u6682\u505C");
+  task.status = "paused";
+  task.resumeHint = "\u5DF2\u6682\u505C\uFF0C\u8FDB\u5EA6\u4FDD\u7559";
+  task.updatedAt = Date.now();
+  task.speedBps = 0;
+  const controller = activeRuns.get(id);
+  if (controller) controller.abort();
+  persist();
+  return task;
+}
+function resumeDownload(id) {
+  const task = taskById(id);
+  if (!task || task.kind !== "download") throw httpError(404, "\u6CA1\u6709\u8FD9\u4E2A\u4E0B\u8F7D\u4EFB\u52A1");
+  if (!["paused", "failed"].includes(task.status)) throw httpError(409, "\u5F53\u524D\u4EFB\u52A1\u4E0D\u9700\u8981\u7EE7\u7EED");
+  const item = itemById(task.itemId);
+  if (fileInfo(targetPath(item)).exists) throw httpError(409, "\u76EE\u6807\u4F4D\u7F6E\u5DF2\u6709\u6587\u4EF6\uFF0C\u8BF7\u6838\u5BF9\u540E\u518D\u8BD5");
+  task.status = "queued";
+  task.error = null;
+  task.resumeHint = "\u6B63\u5728\u7EE7\u7EED\u4E0B\u8F7D";
+  task.updatedAt = Date.now();
+  persist();
+  pump();
+  return task;
+}
+async function cancelDownload(id) {
+  const task = taskById(id);
+  if (!task || task.kind !== "download") throw httpError(404, "\u6CA1\u6709\u8FD9\u4E2A\u4E0B\u8F7D\u4EFB\u52A1");
+  if (!["queued", "downloading", "paused", "failed"].includes(task.status)) throw httpError(409, "\u5F53\u524D\u4EFB\u52A1\u4E0D\u80FD\u53D6\u6D88");
+  task.status = "cancelled";
+  task.error = null;
+  task.resumeHint = "\u5DF2\u53D6\u6D88\u5E76\u6E05\u9664\u672A\u5B8C\u6210\u7F13\u5B58";
+  task.speedBps = 0;
+  task.updatedAt = Date.now();
+  const controller = activeRuns.get(id);
+  if (controller) controller.abort();
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  const item = itemById(task.itemId);
+  try { fs.rmSync(partPath(item), { force: true }); } catch (error) { log("\u6E05\u7406\u7F13\u5B58\u5931\u8D25", error.message); }
+  persist();
+  return task;
+}
+function dismissTask(id) {
+  const index = tasks.findIndex((task) => task.id === id);
+  if (index < 0) throw httpError(404, "\u6CA1\u6709\u8FD9\u4E2A\u4EFB\u52A1");
+  const task = tasks[index];
+  if (isActive(task)) throw httpError(409, "\u4EFB\u52A1\u8FD8\u5728\u8FD0\u884C\uFF0C\u8BF7\u5148\u6682\u505C\u6216\u53D6\u6D88");
+  if (task.kind === "download" && ["paused", "failed", "cancelled"].includes(task.status)) {
+    const item = itemById(task.itemId);
+    try { fs.rmSync(partPath(item), { force: true }); } catch {}
+  }
+  tasks.splice(index, 1);
+  persist();
+  return task;
+}
+async function startVerify(itemId) {
+  const item = itemById(itemId);
+  if (!item) throw httpError(404, "\u6CA1\u6709\u8FD9\u4E2A\u6A21\u578B\uFF1A" + itemId);
+  const target = targetPath(item);
+  const info = fileInfo(target);
+  if (!info.exists || info.bytes !== item.bytes) throw httpError(409, "\u6587\u4EF6\u5C1A\u672A\u5B8C\u6574\u5B89\u88C5\uFF0C\u4E0D\u80FD\u6821\u9A8C");
+  const existing = tasks.find((task) => task.kind === "verify" && task.itemId === itemId && isActive(task));
+  if (existing) return existing;
+  const now = Date.now();
+  const task = { id: "verify-" + itemId + "-" + now.toString(36), kind: "verify", itemId, target, status: "verifying", totalBytes: item.bytes, downloadedBytes: 0, speedBps: 0, etaSeconds: null, createdAt: now, updatedAt: now, error: null };
+  tasks.push(task);
+  persist();
+  void verifyExisting(task, item).catch((error) => log("\u6821\u9A8C\u5931\u8D25", itemId, error.stack || error.message));
+  return task;
+}
+async function verifyExisting(task, item) {
+  let lastAt = Date.now();
+  let lastBytes = 0;
+  let lastSave = 0;
+  try {
+    await new Promise((resolve, reject) => {
+      const hash = createHash("sha256");
+      const stream = fs.createReadStream(targetPath(item), { highWaterMark: 4 * 1024 * 1024 });
+      stream.on("data", (chunk) => {
+        hash.update(chunk);
+        task.downloadedBytes += chunk.length;
+        const now = Date.now();
+        if (now - lastAt >= 750) { const instant = (task.downloadedBytes - lastBytes) * 1000 / (now - lastAt); task.speedBps = task.speedBps > 0 ? task.speedBps * 0.65 + instant * 0.35 : instant; lastAt = now; lastBytes = task.downloadedBytes; task.updatedAt = now; }
+        if (now - lastSave > 5000) { lastSave = now; schedulePersist(); }
+      });
+      stream.on("error", reject);
+      stream.on("end", () => { const digest = hash.digest("hex"); if (digest === item.sha256) resolve(digest); else reject(new Error("SHA-256 \u4E0D\u5339\u914D\uFF0C\u6587\u4EF6\u4E0E\u5B98\u65B9\u7248\u672C\u4E0D\u4E00\u81F4")); });
+    });
+    verified[item.id] = item.sha256;
+    task.status = "completed";
+    task.sha256 = item.sha256;
+    task.downloadedBytes = item.bytes;
+    task.completedAt = Date.now();
+    task.updatedAt = Date.now();
+    task.error = null;
+    log("\u5DF2\u6821\u9A8C", item.id, item.sha256);
+  } catch (error) {
+    task.status = "failed";
+    task.error = error.message || String(error);
+    task.updatedAt = Date.now();
+    task.speedBps = 0;
+    delete verified[item.id];
+  }
+  persist();
+}
+async function updateConfig(body) {
+  if (body.textQuant && ["nvfp4a8", "int8", "auto"].includes(body.textQuant)) textQuant = body.textQuant;
+  if (body.modelsDir && typeof body.modelsDir === "string") {
+    const next = path.resolve(body.modelsDir);
+    if (next !== modelsDir) {
+      if (tasks.some(isActive)) throw httpError(409, "\u6709\u4E0B\u8F7D\u4EFB\u52A1\u6B63\u5728\u8FD0\u884C\uFF0C\u6682\u65F6\u4E0D\u80FD\u5207\u6362\u6A21\u578B\u76EE\u5F55");
+      modelsDir = next;
+    }
+  }
+  fs.mkdirSync(modelsDir, { recursive: true });
+  return statusPayload();
+}
+let startedAt = new Date().toISOString();
+function json(res, status, body) {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" });
+  res.end(payload);
+}
+async function readBody(req) {
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of req) { length += chunk.length; if (length > 1024 * 1024) throw httpError(413, "\u8BF7\u6C42\u4F53\u8FC7\u5927"); chunks.push(chunk); }
+  if (!chunks.length) return {};
+  try { const value = JSON.parse(Buffer.concat(chunks).toString("utf8")); if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("not object"); return value; }
+  catch { throw httpError(400, "\u8BF7\u6C42\u4F53\u5FC5\u987B\u662F JSON \u5BF9\u8C61"); }
+}
+async function handle(req, res) {
+  if (req.method === "OPTIONS") { res.writeHead(204, { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS", "Access-Control-Allow-Headers": "content-type,x-tela-model-client", "Access-Control-Max-Age": "600" }); res.end(); return; }
+  if (req.headers[clientHeader] !== "v1") throw httpError(403, "\u7F3A\u5C11 Tela \u6A21\u578B\u4E2D\u5FC3\u5BA2\u6237\u7AEF\u6807\u8BC6");
+  const url = new URL(req.url, "http://127.0.0.1");
+  const route = url.pathname;
+  if (req.method === "GET" && route === "/api/status") { json(res, 200, { ok: true, ...statusPayload() }); return; }
+  if (req.method === "GET" && route === "/api/health") { json(res, 200, { ok: true, service: "telaModelCenter", version: serviceVersion, pid: process.pid }); return; }
+  if (req.method === "PUT" && route === "/api/config") { const body = await readBody(req); json(res, 200, { ok: true, ...await updateConfig(body) }); return; }
+  if (req.method === "POST" && route === "/api/downloads") {
+    const body = await readBody(req);
+    if (!body.itemId || typeof body.itemId !== "string") throw httpError(400, "\u7F3A\u5C11 itemId");
+    const task = startDownload(body.itemId, body.source || "modelscope");
+    json(res, 202, { ok: true, task: publicTask(task), ...statusPayload() }); return;
+  }
+  if (req.method === "POST" && route === "/api/downloads/missing") {
+    const body = await readBody(req); const started = startMissing(body.source || "modelscope");
+    json(res, 202, { ok: true, started: started.map(publicTask), ...statusPayload() }); return;
+  }
+  const taskMatch = /^\\/api\\/downloads\\/([^/]+)(?:\\/(pause|resume|cancel))?$/.exec(route);
+  if (taskMatch) {
+    const id = decodeURIComponent(taskMatch[1]); const action = taskMatch[2];
+    if (req.method === "POST" && action === "pause") { const task = pauseDownload(id); json(res, 200, { ok: true, task: publicTask(task) }); return; }
+    if (req.method === "POST" && action === "resume") { const task = resumeDownload(id); json(res, 200, { ok: true, task: publicTask(task) }); return; }
+    if (req.method === "POST" && action === "cancel") { const task = await cancelDownload(id); json(res, 200, { ok: true, task: publicTask(task) }); return; }
+    if (req.method === "DELETE" && !action) { const task = dismissTask(id); json(res, 200, { ok: true, task: publicTask(task) }); return; }
+  }
+  if (req.method === "POST" && route === "/api/verify") { const body = await readBody(req); if (!body.itemId) throw httpError(400, "\u7F3A\u5C11 itemId"); const task = await startVerify(body.itemId); json(res, 202, { ok: true, task: publicTask(task) }); return; }
+  if (req.method === "POST" && route === "/api/shutdown") { json(res, 200, { ok: true, stopping: true }); setTimeout(() => { void stop(); }, 30); return; }
+  throw httpError(404, "\u63A5\u53E3\u4E0D\u5B58\u5728");
+}
+async function stop() {
+  if (stopping) return;
+  stopping = true;
+  for (const task of tasks) {
+    if (task.kind === "download" && ["queued", "downloading"].includes(task.status)) { task.status = "paused"; task.resumeHint = "\u670D\u52A1\u5DF2\u505C\u6B62\uFF0C\u8FDB\u5EA6\u4FDD\u7559"; task.speedBps = 0; task.updatedAt = Date.now(); }
+    if (task.kind === "verify" && task.status === "verifying") { task.status = "failed"; task.error = "\u670D\u52A1\u5DF2\u505C\u6B62\uFF0C\u6821\u9A8C\u672A\u5B8C\u6210\uFF0C\u8BF7\u91CD\u8BD5"; }
+  }
+  for (const controller of activeRuns.values()) { try { controller.abort(); } catch {} }
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  persist();
+  try { server.close(); } catch {}
+  setTimeout(() => process.exit(0), 50);
+}
+const server = http.createServer((req, res) => {
+  handle(req, res).catch((error) => {
+    const status = Number(error.status) || 500;
+    if (status >= 500) log("\u8BF7\u6C42\u5931\u8D25", req.method, req.url, error.stack || error.message);
+    if (!res.headersSent) json(res, status, { ok: false, error: error.message || "\u6A21\u578B\u670D\u52A1\u5185\u90E8\u9519\u8BEF" });
+    else { try { res.end(); } catch {} }
+  });
+});
+loadState();
+fs.mkdirSync(modelsDir, { recursive: true });
+server.on("error", (error) => { log("\u6A21\u578B\u670D\u52A1\u542F\u52A8\u5931\u8D25", error.message); process.exit(1); });
+server.listen(port, "127.0.0.1", () => { startedAt = new Date().toISOString(); log("Tela \u6A21\u578B\u4E2D\u5FC3\u540E\u53F0\u5DF2\u542F\u52A8", { port, pid: process.pid, modelsDir, textQuant, restoredTasks: tasks.length }); });
+process.on("SIGTERM", () => { void stop(); });
+process.on("SIGINT", () => { void stop(); });
+process.on("uncaughtException", (error) => log("\u672A\u6355\u83B7\u5F02\u5E38", error.stack || error.message));
+process.on("unhandledRejection", (error) => log("\u672A\u5904\u7406 Promise \u5F02\u5E38", error && (error.stack || error.message) || String(error)));
+`;var Le="telaLocalH3.ts",j="telaLocalH3",le="h3Fl2vaTurbo8",de="h3Ref2vaPika6",ue="minimax_h3_ref2va_pruned_int8_convrot.safetensors",ce="pika_h3_flex_ref2va_v1_bf16.safetensors",Fe=18765,Re=18766,ve="x-tela-model-client",h=process.platform==="win32",fe={nvfp4a8:"qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",int8:"qwen3vl_32b_minimax_h3_int8_convrot.safetensors"},pe=["minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors","minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"],De=(e)=>JSON.stringify(e),P=(e)=>new Promise((n)=>setTimeout(n,e));function me(e){let n=e&&typeof e==="object"&&!Array.isArray(e)?e:{},t=(m)=>{let p=n[m];if(p===void 0||p===null)return"";if(typeof p!=="string")throw Error(`\u914D\u7F6E\u9879 ${m} \u5FC5\u987B\u662F\u5B57\u7B26\u4E32`);return p.trim()},r=t("telaExe"),o=t("modelsDir"),l=t("ffmpegDir"),s=n.port===void 0||n.port===null||n.port===""?Fe:n.port,a=typeof s==="string"?Number(s.trim()):s;if(typeof a!=="number"||!Number.isInteger(a)||a<1024||a>65535)throw Error("Tela \u670D\u52A1\u7AEF\u53E3\u5FC5\u987B\u662F 1024\u201365535 \u7684\u6574\u6570\u3002");let i=n.modelPort===void 0||n.modelPort===null||n.modelPort===""?Re:n.modelPort,d=typeof i==="string"?Number(i.trim()):i;if(typeof d!=="number"||!Number.isInteger(d)||d<1024||d>65535)throw Error("\u6A21\u578B\u4E2D\u5FC3\u7AEF\u53E3\u5FC5\u987B\u662F 1024\u201365535 \u7684\u6574\u6570\u3002");if(d===a)throw Error("\u6A21\u578B\u4E2D\u5FC3\u7AEF\u53E3\u4E0D\u80FD\u4E0E Tela \u89C6\u9891\u670D\u52A1\u7AEF\u53E3\u76F8\u540C\u3002");let c=n.textQuant===void 0||n.textQuant===null||n.textQuant===""?"nvfp4a8":n.textQuant;if(c!=="nvfp4a8"&&c!=="int8"&&c!=="auto")throw Error("\u6587\u672C\u7F16\u7801\u5668\u91CF\u5316\u53EA\u652F\u6301 nvfp4a8\u3001int8 \u6216 auto\u3002");let u=n.sparkEnabled===void 0||n.sparkEnabled===null?!0:n.sparkEnabled;if(typeof u!=="boolean")throw Error("sparkEnabled \u5FC5\u987B\u662F\u5E03\u5C14\u503C\u3002");return{telaExe:r,modelsDir:o,ffmpegDir:l,port:a,modelPort:d,textQuant:c,sparkEnabled:u}}function y(){let e=process.env.TELA_FOR_TOONFLOW_HOME?.trim();return e?f.resolve(e):f.join(M.homedir(),".telaForToonflow")}function I(e){return f.join(e,"server.json")}function Z(e){return f.join(e,"tela-server.log")}function q(e,n){return f.resolve(e,n)}function Te(e){let n=X(h?"where.exe":"which",[e],{encoding:"utf8",windowsHide:!0,timeout:5000});if(n.status!==0)return null;return String(n.stdout??"").replace(/^\uFEFF/,"").split(/\r?\n/).map((r)=>r.trim()).filter(Boolean).find((r)=>w(r))??null}function xe(e,n){if(e.telaExe){let s=q(n,e.telaExe);if(!w(s)||!D(s).isFile())throw Error(`\u627E\u4E0D\u5230\u914D\u7F6E\u7684 Tela \u53EF\u6267\u884C\u6587\u4EF6\uFF1A${s}\u3002\u8BF7\u68C0\u67E5\u63D2\u4EF6\u8BBE\u7F6E\u91CC\u7684\u300CTela \u53EF\u6267\u884C\u6587\u4EF6\u300D\u8DEF\u5F84\u3002`);return s}let t=[],r=process.env.TELA_EXE?.trim();if(r)t.push(q(n,r));let o=Te(h?"tela.exe":"tela");if(o)t.push(o);if(h){let s=process.env.LOCALAPPDATA,a=process.env.ProgramFiles;if(s)t.push(f.join(s,"tela","app","bin","tela.exe")),t.push(f.join(s,"tela","bin","tela.exe"));if(a)t.push(f.join(a,"tela","app","bin","tela.exe"));t.push(f.join(M.homedir(),".tela","app","bin","tela.exe"))}else t.push("/usr/local/bin/tela","/usr/bin/tela",f.join(M.homedir(),".tela","bin","tela"));let l=t.find((s)=>w(s)&&D(s).isFile());if(l)return l;throw Error("\u627E\u4E0D\u5230 Tela \u53EF\u6267\u884C\u6587\u4EF6\u3002\u8BF7\u5B89\u88C5 Tela\uFF0C\u6216\u5728\u63D2\u4EF6\u8BBE\u7F6E\u91CC\u586B\u5199 tela.exe \u7684\u5B8C\u6574\u8DEF\u5F84\u3002")}function V(e,n){if(e.modelsDir){let s=q(n,e.modelsDir);if(!w(s)||!D(s).isDirectory())throw Error(`\u627E\u4E0D\u5230\u914D\u7F6E\u7684 Tela \u6A21\u578B\u76EE\u5F55\uFF1A${s}\u3002\u8BF7\u68C0\u67E5\u63D2\u4EF6\u8BBE\u7F6E\u91CC\u7684\u300C\u6A21\u578B\u76EE\u5F55\u300D\u3002`);return s}let t=[],r=process.env.TELA_MODELS?.trim();if(r)t.push(q(n,r));t.push(f.join(M.homedir(),".tela","models"));let o=process.env.LOCALAPPDATA;if(o)t.push(f.join(o,"tela","models"));let l=t.find((s)=>w(s)&&D(s).isDirectory());if(l)return l;throw Error("\u627E\u4E0D\u5230 Tela \u6A21\u578B\u76EE\u5F55\u3002\u8BF7\u5728\u63D2\u4EF6\u8BBE\u7F6E\u91CC\u586B\u5199\u5305\u542B diffusion_models\u3001text_encoders\u3001vae\u3001loras \u7684\u6A21\u578B\u6839\u76EE\u5F55\u3002")}function Ae(e,n){let t=[];if(e.ffmpegDir){let a=q(n,e.ffmpegDir),i=/\.(exe|cmd|bat)$/i.test(a);if(t.push(i?f.dirname(a):a),!i)t.push(f.join(a,"bin"))}let r=Te(h?"ffmpeg.exe":"ffmpeg");if(r)t.push(f.dirname(r));if(w(process.execPath)){let a=f.resolve(f.dirname(process.execPath),"..","..","data","ffmpeg");t.push(f.join(a,"bin"),a)}if(h){let a=process.env.LOCALAPPDATA;if(a)t.push(f.join(a,"toonflow","data","ffmpeg","bin"))}let o=h?"ffmpeg.exe":"ffmpeg",l=h?"ffprobe.exe":"ffprobe",s=t.find((a)=>w(f.join(a,o))&&w(f.join(a,l)));if(s)return s;throw Error("\u627E\u4E0D\u5230 FFmpeg / FFprobe\u3002\u8BF7\u5728\u63D2\u4EF6\u8BBE\u7F6E\u91CC\u586B\u5199\u540C\u65F6\u5305\u542B ffmpeg \u548C ffprobe \u7684\u76EE\u5F55\uFF08Tela \u9700\u8981\u5B83\u4EEC\uFF09\uFF1BToonflow \u81EA\u5E26\u7684\u90A3\u4EFD\u4F4D\u4E8E\u5176 data/ffmpeg/bin\u3002")}function b(e,n,t){return[e,...t.map((o)=>f.join(e,o))].map((o)=>f.join(o,n)).find((o)=>w(o)&&D(o).isFile())??null}function Y(e,n){let t=[],r=b(e,"minimax_h3_fl2va_pruned_int8_convrot.safetensors",["diffusion_models"]);if(!r)t.push("minimax_h3_fl2va_pruned_int8_convrot.safetensors\uFF08diffusion_models\uFF09");let o=b(e,"minimax_h3_video_vae_int8_convrot.safetensors",["vae"]);if(!o)t.push("minimax_h3_video_vae_int8_convrot.safetensors\uFF08vae\uFF09");let l=b(e,"minimax_h3_audio_vae_fp32.safetensors",["vae"]);if(!l)t.push("minimax_h3_audio_vae_fp32.safetensors\uFF08vae\uFF09");let s=b(e,ue,["diffusion_models"]);if(!s)t.push(`${ue}\uFF08diffusion_models\uFF0CRef2VA \u53C2\u8003\u4E3B\u4F53\u6A21\u578B\u5E95\u5EA7\uFF09`);let a=null;if(n==="auto"){for(let c of Object.values(fe)){let u=b(e,c,["text_encoders"]);if(u){a=u;break}}if(!a)t.push("qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors \u6216 qwen3vl_32b_minimax_h3_int8_convrot.safetensors\uFF08text_encoders\uFF09")}else{let c=fe[n];if(a=b(e,c,["text_encoders"]),!a)t.push(`${c}\uFF08text_encoders\uFF0C\u5F53\u524D\u9009\u62E9 text=${n}\uFF09`)}let i=null;for(let c of pe)if(b(e,c,["loras"])){i=c;break}if(!i)t.push(`${pe[0]}\uFF08loras\uFF0C\u6216\u8005\u4E0E Tela \u5B98\u65B9\u6587\u4EF6\u540D\u4E00\u81F4\u7684 8 \u6B65 FL2V Turbo LoRA\uFF09`);let d=b(e,ce,["loras"]);if(!d)t.push(`${ce}\uFF08loras\uFF0CRef2VA \u7684 Pika flex LoRA\uFF09`);return{ok:t.length===0,dir:e,missing:t,files:{dit:r,ref2vDit:s,videoVae:o,audioVae:l,textEncoder:a,lora:i,pikaLora:d}}}function Ee(e){try{return process.kill(e,0),!0}catch{return!1}}function _e(e){if(!h)return null;let n=X("tasklist.exe",["/FI",`PID eq ${e}`,"/FO","CSV","/NH"],{encoding:"utf8",windowsHide:!0,timeout:5000});if(n.status!==0)return null;for(let t of String(n.stdout??"").split(/\r?\n/)){if(!t.startsWith('"'))continue;let r=/^"((?:[^"]|"")*)","(\d+)"/.exec(t);if(r&&Number(r[2])===e)return r[1].replace(/""/g,'"')}return null}function x(e){if(!e||e<=0)return!1;if(h){let n=_e(e),t=n?f.basename(n).toLowerCase():"";return t==="tela.exe"||t==="bun.exe"}return Ee(e)}async function ee(e){try{let n=JSON.parse(await C(I(e),"utf8"));if(n&&Number.isInteger(n.pid)&&n.pid>0&&Number.isInteger(n.port)&&n.port>0)return n}catch{}return null}async function G(e,n=1200){let t=`http://127.0.0.1:${e}`,r={baseUrl:t,reachable:!1,healthStatus:0,health:null,ready:!1,readyStatus:0};try{let o=await fetch(`${t}/health`,{signal:AbortSignal.timeout(n),headers:{Accept:"application/json"}});r.reachable=!0,r.healthStatus=o.status;let l=await o.text();if(o.ok)try{r.health=JSON.parse(l)}catch{r.health=null}}catch{return r}try{let o=await fetch(`${t}/readyz`,{signal:AbortSignal.timeout(n),headers:{Accept:"application/json"}});r.readyStatus=o.status,r.ready=o.ok,await o.body?.cancel()}catch{}return r}function F(e){return!!e&&typeof e==="object"&&e.status==="ok"&&e.implementation==="tela-cli-bridge"}async function Q(e,n=60){try{return(await C(Z(e),"utf8")).split(/\r?\n/).slice(-Math.max(1,n)).join(`
+`)}catch{return""}}function A(e){return f.join(e,"model-service.json")}function Se(e){return f.join(e,"model-service.log")}function Me(e,n){if(e.modelsDir)return q(n,e.modelsDir);try{return V(e,n)}catch{return f.join(M.homedir(),".tela","models")}}async function te(e){try{let n=JSON.parse(await C(A(e),"utf8"));if(n&&Number.isInteger(n.pid)&&n.pid>0&&Number.isInteger(n.port)&&n.port>0)return n}catch{}return null}function S(e){if(!e||e<=0)return!1;if(!Ee(e))return!1;if(!h)return!0;let n=_e(e);return!n||["bun.exe","node.exe"].includes(f.basename(n).toLowerCase())}function Oe(e){return!!e&&e.service==="telaModelCenter"&&e.ok===!0}async function z(e,n=1500){let t=`http://127.0.0.1:${e}`;try{let r=await fetch(`${t}/api/health`,{headers:{Accept:"application/json",[ve]:"v1"},signal:AbortSignal.timeout(n)}),o=await r.json().catch(()=>null);return{reachable:!0,url:t,health:r.ok&&Oe(o)?o:null}}catch{return{reachable:!1,url:t,health:null}}}async function g(e,n,t,r,o=30000){let l;try{l=await fetch(`http://127.0.0.1:${e}${t}`,{method:n,headers:{Accept:"application/json","Content-Type":"application/json",[ve]:"v1"},body:r===void 0?void 0:JSON.stringify(r),signal:AbortSignal.timeout(o)})}catch(i){throw Error(`\u65E0\u6CD5\u8FDE\u63A5 Tela \u6A21\u578B\u4E2D\u5FC3\uFF08127.0.0.1:${e}\uFF09\uFF1A${i?.message??i}`)}let s=await l.text(),a=null;try{a=JSON.parse(s)}catch{}if(!l.ok||a?.ok===!1)throw Error(a?.error||s.slice(0,500)||`Tela \u6A21\u578B\u4E2D\u5FC3\u8FD4\u56DE HTTP ${l.status}`);return a}function W(e){if(!e)return null;return{ok:!0,version:e.version,pid:e.pid,startedAt:e.startedAt,modelsDir:e.modelsDir,textQuant:e.textQuant,counts:e.counts,disk:e.disk,activeTasks:(e.tasks??[]).filter((n)=>["queued","downloading","verifying","paused","failed"].includes(n.status)),items:(e.items??[]).map((n)=>({id:n.id,name:n.name,installed:n.installed,verified:n.verified,required:n.required,state:n.state,bytes:n.bytes,finalBytes:n.finalBytes,partialBytes:n.partialBytes,optional:n.optional}))}}async function K(e,n){let t=y(),r=await te(t),o=await z(e.modelPort),l=o.reachable&&!!o.health,s=null,a=null;if(l)try{s=await g(e.modelPort,"GET","/api/status")}catch(i){a=i?.message??String(i)}return{running:l,url:o.url,owned:l&&!!r&&r.pid===o.health?.pid,pid:l?o.health?.pid??null:null,portOccupied:o.reachable&&!l,logFile:Se(t),error:a,status:W(s)}}async function he(e,n){let t=y();await J(t,{recursive:!0});let r=Se(t),o=f.join(t,"tela-model-service.mjs"),l=Me(e,n),s=await te(t);if(s&&!S(s.pid))await v(A(t)).catch(()=>{}),s=null;if(s&&s.port!==e.modelPort)throw Error(`\u672C\u63D2\u4EF6\u7684\u6A21\u578B\u4E2D\u5FC3\u4ECD\u5728\u7AEF\u53E3 ${s.port} \u8FD0\u884C\uFF08PID ${s.pid}\uFF09\u3002\u8BF7\u5148\u8C03\u7528 telaModels action=stop\uFF0C\u518D\u6539\u4E3A\u7AEF\u53E3 ${e.modelPort}\u3002`);let a=await z(e.modelPort);if(a.reachable&&!a.health)throw Error(`\u7AEF\u53E3 ${e.modelPort} \u5DF2\u88AB\u53E6\u4E00\u4E2A\u4E0D\u54CD\u5E94 Tela \u6A21\u578B\u4E2D\u5FC3\u5065\u5EB7\u68C0\u67E5\u7684\u670D\u52A1\u5360\u7528\uFF1B\u8BF7\u4FEE\u6539\u63D2\u4EF6\u8BBE\u7F6E\u91CC\u7684\u300C\u6A21\u578B\u4E2D\u5FC3\u7AEF\u53E3\u300D\u3002`);if(a.health){let d=await g(e.modelPort,"PUT","/api/config",{modelsDir:l,textQuant:e.textQuant});if(!s)s={pid:d.pid,port:e.modelPort,startedAt:d.startedAt,modelsDir:l},await L(A(t),JSON.stringify(s,null,2),"utf8");return{started:!1,alreadyRunning:!0,pid:d.pid,port:e.modelPort,logFile:r,...d}}if(!s){await L(o,ie,"utf8");let d={...process.env,TELA_MODELS:l,TELA_TEXT_QUANT:e.textQuant,TELA_MODEL_PORT:String(e.modelPort),TELA_FOR_TOONFLOW_HOME:t};await ke(r,`
+[${new Date().toISOString()}] starting Tela model center: ${process.execPath} ${o}
+`,"utf8");let c=be(r,"a"),u;try{u=we(process.execPath,[o],{cwd:t,env:d,detached:!0,windowsHide:!0,stdio:["ignore",c,c]})}finally{ye(c)}if(!u.pid)throw Error(`\u65E0\u6CD5\u542F\u52A8 Tela \u6A21\u578B\u4E2D\u5FC3\u540E\u53F0\uFF0C\u8BF7\u67E5\u770B\u65E5\u5FD7\uFF1A${r}`);u.once("error",()=>{}),u.unref(),s={pid:u.pid,port:e.modelPort,startedAt:new Date().toISOString(),modelsDir:l},await L(A(t),JSON.stringify(s,null,2),"utf8")}let i=Date.now();while(Date.now()-i<15000){if(await P(300),!S(s.pid)){await v(A(t)).catch(()=>{});let d="";try{d=(await C(r,"utf8")).split(/\r?\n/).slice(-30).join(`
+`)}catch{}throw Error(`Tela \u6A21\u578B\u4E2D\u5FC3\u540E\u53F0\u542F\u52A8\u540E\u9000\u51FA\uFF08PID ${s.pid}\uFF09\u3002\u8BF7\u67E5\u770B\u65E5\u5FD7\uFF1A${r}
+${d}`)}if(a=await z(e.modelPort),a.health){let d=await g(e.modelPort,"GET","/api/status");return{started:!0,alreadyRunning:!1,pid:s.pid,port:e.modelPort,logFile:r,...d}}}throw Error(`Tela \u6A21\u578B\u4E2D\u5FC3\u5728 15 \u79D2\u5185\u6CA1\u6709\u5C31\u7EEA\uFF08PID ${s.pid}\uFF09\u3002\u5B83\u53EF\u80FD\u4ECD\u5728\u542F\u52A8\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u6216\u67E5\u770B ${r}`)}async function $e(e){let n=y(),t=await te(n);if(!t)return{stopped:!1,message:"\u6CA1\u6709\u7531\u672C\u63D2\u4EF6\u542F\u52A8\u7684\u6A21\u578B\u4E2D\u5FC3\u670D\u52A1\u8BB0\u5F55\u3002"};if(!S(t.pid))return await v(A(n)).catch(()=>{}),{stopped:!1,alreadyExited:!0,pid:t.pid,message:"\u6A21\u578B\u4E2D\u5FC3\u8FDB\u7A0B\u5DF2\u4E0D\u5728\u8FD0\u884C\uFF0C\u5DF2\u6E05\u7406\u65E7\u72B6\u6001\u3002\u6B63\u5728\u4E0B\u8F7D\u7684\u4EFB\u52A1\u4F1A\u4FDD\u7559\u65AD\u70B9\u3002"};let r=!1;try{await g(t.port,"POST","/api/shutdown",{},5000),r=!0}catch{try{process.kill(t.pid,"SIGTERM")}catch{}}for(let o=0;o<36;o+=1)if(await P(250),!S(t.pid))break;if(S(t.pid)){try{process.kill(t.pid,"SIGKILL")}catch{}await P(500)}if(S(t.pid))throw Error(`Tela \u6A21\u578B\u4E2D\u5FC3 PID ${t.pid} \u5728\u505C\u6B62\u8BF7\u6C42\u540E\u4ECD\u5728\u8FD0\u884C\uFF0C\u8BF7\u624B\u52A8\u68C0\u67E5\u3002`);return await v(A(n)).catch(()=>{}),{stopped:!0,graceful:r,pid:t.pid,port:t.port,message:"\u5DF2\u505C\u6B62\u6A21\u578B\u4E2D\u5FC3\u540E\u53F0\u3002\u8FDB\u884C\u4E2D\u7684\u4E0B\u8F7D\u5DF2\u6682\u505C\u5E76\u4FDD\u7559\u65AD\u70B9\uFF0C\u4E0B\u6B21\u542F\u52A8\u540E\u53EF\u7EE7\u7EED\uFF1B\u5DF2\u5B89\u88C5\u7684\u6A21\u578B\u6587\u4EF6\u4E0D\u53D7\u5F71\u54CD\u3002"}}async function ne(){if(!h)return null;let e=X("netstat.exe",["-ano","-p","tcp"],{encoding:"utf8",windowsHide:!0,timeout:8000});if(e.status!==0)return null;let n=new Map;for(let l of String(e.stdout??"").split(/\r?\n/)){let s=/^\s*TCP\s+(\S+):(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$/i.exec(l);if(!s)continue;let a=s[1],i=Number(s[2]),d=Number(s[3]);if(!i||!d)continue;if(a!=="127.0.0.1"&&a!=="0.0.0.0"&&a!=="[::]"&&a!=="[::1]")continue;let c=n.get(d)??[];c.push(i),n.set(d,c)}let t=[...new Set([...n.values()].flat())].sort((l,s)=>s-l),r=async(l)=>{try{let s=await fetch(`http://127.0.0.1:${l}/api/providers/media/list`,{signal:AbortSignal.timeout(800),headers:{Accept:"application/json"}});if(s.status!==200)return await s.body?.cancel(),null;let a=await s.json();if(a?.code===200&&Array.isArray(a.data))return{apiPort:l,providers:a.data}}catch{}return null};return(await Promise.all(t.map((l)=>r(l)))).find((l)=>l!==null)??null}async function R(e,n,t,r){let o=`http://127.0.0.1:${e}/api/providers/media/${t}`,l={Accept:"application/json",Origin:`http://127.0.0.1:${e}`,Referer:`http://127.0.0.1:${e}/`,"x-toonflow-workspace":"1"};if(r!==void 0)l["Content-Type"]="application/json";let s;try{s=await fetch(o,{method:n,headers:l,body:r===void 0?void 0:JSON.stringify(r),signal:AbortSignal.timeout(30000)})}catch(d){throw Error(`\u65E0\u6CD5\u8FDE\u63A5 Toonflow \u7684\u5A92\u4F53\u4F9B\u5E94\u5546\u63A5\u53E3\uFF08127.0.0.1:${e}\uFF09\uFF1A${d?.message??d}`)}let a=await s.text(),i=null;try{i=JSON.parse(a)}catch{}if(!s.ok||i?.code!==200){let d=i?.message??i?.error?.message??i?.error??a.slice(0,500)??"";throw Error(`Toonflow \u5A92\u4F53\u4F9B\u5E94\u5546\u63A5\u53E3 ${t} \u8FD4\u56DE HTTP ${s.status}\uFF1A${d||"\u6CA1\u6709\u9519\u8BEF\u8BE6\u60C5"}`)}return i}function Ne(e,n){if(!B.includes("__TELA_BASE_URL__"))throw Error("\u5185\u7F6E\u7684 Tela \u4F9B\u5E94\u5546\u6A21\u677F\u7F3A\u5C11\u670D\u52A1\u5730\u5740\u5360\u4F4D\u7B26\u3002");if(!B.includes("__FL2V_LORA__"))throw Error("\u5185\u7F6E\u7684 Tela \u4F9B\u5E94\u5546\u6A21\u677F\u7F3A\u5C11 FL2V LoRA \u6587\u4EF6\u540D\u5360\u4F4D\u7B26\u3002");return B.replaceAll("__TELA_BASE_URL__",e).replaceAll("__FL2V_LORA__",n)}function Be(e){return qe("sha256").update(e).digest("hex")}async function O(e){let n=await R(e,"GET","list");return{meta:n.data.find((r)=>r?.fileName===Le||r?.id===j)??null,providers:n.data}}async function Ce(e,n){let t=await ne();if(!t)throw Error("\u6CA1\u6709\u627E\u5230\u8FD0\u884C\u4E2D\u7684 Toonflow \u5A92\u4F53\u4F9B\u5E94\u5546\u63A5\u53E3\u3002\u8BF7\u786E\u8BA4 Toonflow \u684C\u9762\u5E94\u7528\u6B63\u5728\u8FD0\u884C\u3002");let r=`http://127.0.0.1:${e.port}`,o=V(e,n),l=Y(o,e.textQuant);if(!l.ok)throw Error(`Tela \u6240\u9700\u6A21\u578B\u4E0D\u9F50\uFF0C\u7F3A\u5C11\uFF1A${l.missing.join("\uFF1B")}\u3002\u6A21\u578B\u6839\u76EE\u5F55\uFF1A${o}\u3002`);let s=Ne(r,f.basename(l.files.lora)),i=(await O(t.apiPort)).meta;if(i&&i.id!==j)throw Error(`Toonflow \u91CC\u5DF2\u6709\u540C\u540D\u6587\u4EF6 ${i.fileName}\uFF0C\u4F46\u5B83\u4E0D\u662F Tela \u4F9B\u5E94\u5546\uFF08id=${i.id}\uFF09\u3002\u4E3A\u907F\u514D\u8986\u76D6\u5176\u4ED6\u4F9B\u5E94\u5546\uFF0C\u5DF2\u505C\u6B62\u3002`);let c=(await R(t.apiPort,"POST","validate",{source:s})).data;if(c?.id&&c.id!==j)throw Error(`\u4F9B\u5E94\u5546\u6821\u9A8C\u8FD4\u56DE\u4E86\u610F\u5916\u7684 id\uFF1A${c.id}`);if(i&&i.revision===Be(s))return{installed:!0,updated:!1,unchanged:!0,apiPort:t.apiPort,fileName:i.fileName,id:i.id,label:i.label,version:i.version,revision:i.revision,loadError:i.loadError??"",baseUrl:r,modelIds:[le,de],message:"Tela \u4F9B\u5E94\u5546\u5DF2\u662F\u6700\u65B0\u7248\u672C\uFF0C\u65E0\u9700\u66F4\u65B0\u3002"};if(i){if(typeof i.revision!=="string"||!i.revision)throw Error("\u73B0\u6709 Tela \u4F9B\u5E94\u5546\u5143\u6570\u636E\u7F3A\u5C11 revision\uFF0C\u65E0\u6CD5\u5B89\u5168\u66F4\u65B0\u3002");await R(t.apiPort,"PUT","save",{fileName:i.fileName,revision:i.revision,source:s})}else await R(t.apiPort,"POST","add",{source:s});let u=await O(t.apiPort);if(!u.meta)throw Error("Toonflow \u6CA1\u6709\u8FD4\u56DE\u5DF2\u5B89\u88C5\u7684 Tela \u4F9B\u5E94\u5546\u5143\u6570\u636E\uFF0C\u8BF7\u5237\u65B0 Toonflow \u540E\u91CD\u8BD5\u3002");if(u.meta.loadError)throw Error(`Tela \u4F9B\u5E94\u5546\u5DF2\u5199\u5165\uFF0C\u4F46 Toonflow \u52A0\u8F7D\u65F6\u62A5\u9519\uFF1A${u.meta.loadError}`);return{installed:!0,updated:!!i,unchanged:!1,apiPort:t.apiPort,fileName:u.meta.fileName,id:u.meta.id,label:u.meta.label,version:u.meta.version,revision:u.meta.revision,loadError:u.meta.loadError??"",baseUrl:r,modelIds:[le,de],message:"Tela \u4F9B\u5E94\u5546\u5DF2\u5B89\u88C5\u5230 Toonflow\u3002\u89C6\u9891\u8282\u70B9\u4E2D\u53EF\u9009\u62E9\u300CMiniMax H3 Turbo8\uFF08\u5E26\u539F\u751F\u97F3\u9891\uFF09\u300D\u6216\u65B0\u589E\u7684\u300CMiniMax H3 Ref2VA Pika6\uFF08\u53C2\u8003\u4E3B\u4F53 \xB7 \u539F\u751F\u97F3\u9891\uFF09\u300D\uFF1B\u9996\u6B21\u4F7F\u7528\u524D\u5148\u542F\u52A8 Tela \u670D\u52A1\u3002"}}async function Ve(){let e=await ne();if(!e)throw Error("\u6CA1\u6709\u627E\u5230\u8FD0\u884C\u4E2D\u7684 Toonflow \u5A92\u4F53\u4F9B\u5E94\u5546\u63A5\u53E3\u3002\u8BF7\u786E\u8BA4 Toonflow \u684C\u9762\u5E94\u7528\u6B63\u5728\u8FD0\u884C\u3002");let t=(await O(e.apiPort)).meta;if(!t)return{removed:!1,alreadyAbsent:!0,message:"Toonflow \u91CC\u6CA1\u6709 Tela \u4F9B\u5E94\u5546\uFF0C\u65E0\u9700\u5378\u8F7D\u3002"};if(t.id!==j)throw Error(`\u540C\u540D\u6587\u4EF6 ${t.fileName} \u7684 id \u4E0D\u662F telaLocalH3\uFF08\u800C\u662F ${t.id}\uFF09\uFF0C\u4E3A\u907F\u514D\u5220\u9664\u5176\u4ED6\u4F9B\u5E94\u5546\u5DF2\u505C\u6B62\u3002`);if(typeof t.revision!=="string"||!t.revision)throw Error("Tela \u4F9B\u5E94\u5546\u5143\u6570\u636E\u7F3A\u5C11 revision\uFF0C\u65E0\u6CD5\u5B89\u5168\u5220\u9664\u3002");await R(e.apiPort,"DELETE","delete",{fileName:t.fileName,revision:t.revision});let r=await O(e.apiPort);return{removed:!r.meta,alreadyAbsent:!1,fileName:t.fileName,message:r.meta?"\u5220\u9664\u8BF7\u6C42\u5DF2\u53D1\u9001\uFF0C\u4F46\u5217\u8868\u4E2D\u4ECD\u770B\u5230 Tela \u4F9B\u5E94\u5546\uFF0C\u8BF7\u5237\u65B0 Toonflow \u91CD\u8BD5\u3002":"\u5DF2\u5378\u8F7D Tela \u4F9B\u5E94\u5546\uFF1B\u539F\u59CB ComfyUI \u4F9B\u5E94\u5546\u6CA1\u6709\u6539\u52A8\u3002"}}function He(e,n,t,r,o,l,s){return[l,"--port",String(e.port),"--exe",t,"--models",n,"--ffmpeg",o,"--text-quant",e.textQuant,"--spark",e.sparkEnabled?"on":"off","--log",s,"--work",r]}async function Ue(e,n){let t=xe(e,n),r=V(e,n),o=Y(r,e.textQuant);if(!o.ok)throw Error(`Tela \u6240\u9700\u6A21\u578B\u4E0D\u9F50\uFF0C\u7F3A\u5C11\uFF1A${o.missing.join("\uFF1B")}\u3002\u6A21\u578B\u6839\u76EE\u5F55\uFF1A${r}\u3002`);let l=Ae(e,n),s=y();await J(s,{recursive:!0});let a=Z(s),i=f.join(s,"work"),d=f.join(s,"tela-cli-bridge.mjs");await J(i,{recursive:!0});let c=await ee(s),u=!!c&&x(c.pid);if(u&&c.port!==e.port)throw Error(`\u672C\u63D2\u4EF6\u542F\u52A8\u7684 Tela \u670D\u52A1\u4ECD\u5728\u7AEF\u53E3 ${c.port} \u8FD0\u884C\uFF08PID ${c.pid}\uFF09\u3002\u8BF7\u5148\u8C03\u7528 telaStop\uFF0C\u518D\u4EE5\u65B0\u7AEF\u53E3 ${e.port} \u542F\u52A8\u3002`);let m=await G(e.port);if(m.reachable&&F(m.health)){if(m.ready)return{started:!1,alreadyRunning:!0,owned:u,pid:u?c.pid:null,port:e.port,baseUrl:m.baseUrl,health:m.health,logFile:a,message:u?"Tela \u670D\u52A1\u5DF2\u5728\u8FD0\u884C\u4E14\u5C31\u7EEA\u3002":"\u7AEF\u53E3\u4E0A\u5DF2\u6709\u53E6\u4E00\u4E2A Tela \u670D\u52A1\u5C31\u7EEA\u4F46\u5728\u672C\u63D2\u4EF6\u5916\u542F\u52A8\uFF1B\u76F4\u63A5\u4F7F\u7528\u5B83\uFF0CtelaStop \u4E0D\u4F1A\u7ED3\u675F\u5B83\u3002"}}else if(m.reachable)throw Error(`\u7AEF\u53E3 ${e.port} \u88AB\u53E6\u4E00\u4E2A\u4E0D\u54CD\u5E94 Tela \u5065\u5EB7\u68C0\u67E5\u7684\u670D\u52A1\u5360\u7528\u3002\u8BF7\u4FEE\u6539\u63D2\u4EF6\u8BBE\u7F6E\u91CC\u7684\u7AEF\u53E3\uFF0C\u6216\u5148\u505C\u6B62\u5360\u7528\u5B83\u7684\u7A0B\u5E8F\u3002`);if(!u){if(c)await v(I(s)).catch(()=>{});await L(d,ae,"utf8");let N=He(e,r,t,i,l,d,a),se={...process.env};se.TELA_MODELS=r,await ke(a,`
+[${new Date().toISOString()}] starting Tela CLI compatibility bridge: ${process.execPath} ${N.join(" ")}
+`,"utf8");let H=be(a,"a"),_;try{_=we(process.execPath,N,{cwd:s,env:se,detached:!0,windowsHide:!0,stdio:["ignore",H,H]})}finally{ye(H)}if(!_.pid)throw Error(`\u65E0\u6CD5\u542F\u52A8 Tela \u672C\u5730\u670D\u52A1\u6865\u3002\u8BF7\u67E5\u770B\u65E5\u5FD7\uFF1A${a}`);let je,Pe=null;_.once("error",(U)=>{Pe=U}),_.once("exit",(U)=>{je=U}),_.unref();let oe={pid:_.pid,port:e.port,startedAt:new Date().toISOString(),exe:t,implementation:"tela-cli-bridge"};await L(I(s),JSON.stringify(oe,null,2),"utf8"),c=oe}let p=Date.now(),re=180000,E=m;while(Date.now()-p<re){if(await P(800),!x(c.pid)){await v(I(s)).catch(()=>{});let N=await Q(s,40);throw Error(`Tela \u672C\u5730\u670D\u52A1\u6865\u542F\u52A8\u540E\u9000\u51FA\uFF08PID ${c.pid}\uFF09\u3002\u8BF7\u68C0\u67E5\u63D2\u4EF6\u8BBE\u7F6E\u548C\u65E5\u5FD7\uFF1A${a}
+${N}`)}if(E=await G(e.port),E.reachable&&F(E.health)&&E.ready)return{started:!0,alreadyRunning:!1,owned:!0,pid:c.pid,port:e.port,baseUrl:E.baseUrl,health:E.health,elapsedMs:Date.now()-p,models:{dit:f.basename(o.files.dit),ref2vDit:f.basename(o.files.ref2vDit),text:f.basename(o.files.textEncoder),lora:o.files.lora,pikaLora:o.files.pikaLora},implementation:"tela-cli-bridge",logFile:a,message:"Tela \u672C\u5730\u670D\u52A1\u6865\u5DF2\u542F\u52A8\u3002\u6BCF\u4E2A\u89C6\u9891\u4EFB\u52A1\u4F1A\u7528\u5B98\u65B9 Tela CLI \u6309\u9700\u52A0\u8F7D\u5BF9\u5E94\u6A21\u578B\u5E76\u4E32\u884C\u6267\u884C\uFF0C\u9996\u4E2A\u4EFB\u52A1\u9700\u8981\u989D\u5916\u7684\u51B7\u52A0\u8F7D\u65F6\u95F4\uFF1B\u53EF\u5728 Toonflow \u89C6\u9891\u8282\u70B9\u91CC\u9009\u62E9 Tela \u4F9B\u5E94\u5546\uFF0CFL2VA \u4E0E Ref2VA \u7684 LoRA\u3001\u91C7\u6837\u5668\u4E0E\u65F6\u95F4\u6B65\u6309\u6BCF\u6B21\u8BF7\u6C42\u5206\u522B\u8BBE\u7F6E\u3002"}}let Ie=await Q(s,30);throw Error(`Tela \u670D\u52A1\u5728 ${Math.round(re/1000)} \u79D2\u5185\u672A\u5B8C\u6210\u52A0\u8F7D\uFF0C\u8FDB\u7A0B\u4ECD\u5728\u8FD0\u884C\uFF08PID ${c.pid}\uFF09\u3002\u7A0D\u540E\u53EF\u7528 telaStatus \u67E5\u770B\uFF0C\u6216\u67E5\u770B\u65E5\u5FD7\uFF1A${a}
+${Ie}`)}async function Je(){let e=y(),n=await ee(e);if(!n)return{stopped:!1,message:"\u6CA1\u6709\u7531\u672C\u63D2\u4EF6\u542F\u52A8\u7684 Tela \u670D\u52A1\u8BB0\u5F55\u3002"};if(!x(n.pid))return await v(I(e)).catch(()=>{}),{stopped:!1,alreadyExited:!0,pid:n.pid,message:"\u672C\u63D2\u4EF6\u542F\u52A8\u7684 Tela \u8FDB\u7A0B\u5DF2\u4E0D\u5728\u8FD0\u884C\uFF0C\u5DF2\u6E05\u7406\u65E7\u72B6\u6001\u3002"};let t=!1;try{let o=await fetch(`http://127.0.0.1:${n.port}/__bridge/shutdown`,{method:"POST",signal:AbortSignal.timeout(3000)});t=o.ok,await o.body?.cancel()}catch{}if(!t)try{process.kill(n.pid,"SIGTERM")}catch(o){throw Error(`\u65E0\u6CD5\u505C\u6B62 Tela \u672C\u5730\u670D\u52A1\u6865 PID ${n.pid}\uFF1A${o?.message??o}`)}for(let o=0;o<32;o+=1)if(await P(250),!x(n.pid))break;if(x(n.pid)){try{process.kill(n.pid,"SIGKILL")}catch{}await P(500)}if(x(n.pid))throw Error(`Tela \u672C\u5730\u670D\u52A1\u6865 PID ${n.pid} \u5728 SIGKILL \u540E\u4ECD\u5728\u8FD0\u884C\uFF1B\u8BF7\u624B\u52A8\u68C0\u67E5\u3002`);return await v(I(e)).catch(()=>{}),{stopped:!0,pid:n.pid,port:n.port,graceful:t,message:"\u5DF2\u505C\u6B62\u672C\u63D2\u4EF6\u542F\u52A8\u7684 Tela \u672C\u5730\u670D\u52A1\u6865\u53CA\u5176\u5F53\u524D\u751F\u6210\u8FDB\u7A0B\u3002Toonflow \u4E2D\u7684 Tela \u4F9B\u5E94\u5546\u4ECD\u7136\u4FDD\u7559\uFF0C\u91CD\u65B0\u751F\u6210\u524D\u9700\u8981\u518D\u6B21 telaStart\u3002"}}function ge(e){return k.toJSONSchema(e,{io:"input",target:"draft-07"})}function T(e,n,t,r,o){return{name:e,label:n,description:t,parameters:r,executionMode:"sequential",async execute(l,s,a){let i=await o(s??{},a);return{content:[{type:"text",text:De(i)}],details:i}}}}async function Ge(e,n){let t=[],r={ok:!1,config:{port:e.port,textQuant:e.textQuant,sparkEnabled:e.sparkEnabled},tela:{found:!1,exe:null,error:null},models:null,ffmpeg:{found:!1,dir:null,error:null},server:null,provider:null,runtimeDir:y(),nextActions:t},o=null;try{o=xe(e,n),r.tela={found:!0,exe:o,error:null}}catch(u){r.tela={found:!1,exe:null,error:u?.message??String(u)},t.push("\u5B89\u88C5 Tela\uFF0C\u6216\u5728 Toonflow \u7684\u5DE5\u5177\u8BBE\u7F6E\u91CC\u586B\u5199\u300CTela \u53EF\u6267\u884C\u6587\u4EF6\u300D\u8DEF\u5F84\u3002")}let l=null;try{l=V(e,n)}catch(u){r.models={ok:!1,dir:null,missing:[],error:u?.message??String(u)},t.push("\u5728 Toonflow \u7684\u5DE5\u5177\u8BBE\u7F6E\u91CC\u586B\u5199\u300C\u6A21\u578B\u76EE\u5F55\u300D\uFF0C\u6216\u628A\u6A21\u578B\u653E\u5230\u9ED8\u8BA4\u76EE\u5F55\u3002")}if(l){let u=Y(l,e.textQuant);if(r.models={...u,error:null},!u.ok)t.push(`\u8865\u9F50\u7F3A\u5C11\u7684\u6A21\u578B\u6587\u4EF6\uFF08\u5F53\u524D text=${e.textQuant}\uFF09\u3002\u5982\u5DF2\u4E0B\u8F7D\u4E86\u53E6\u4E00\u79CD\u6587\u672C\u7F16\u7801\u5668\uFF0C\u53EF\u5728\u5DE5\u5177\u8BBE\u7F6E\u91CC\u5207\u6362\u6587\u672C\u7F16\u7801\u5668\u91CF\u5316\u3002`)}try{r.ffmpeg={found:!0,dir:Ae(e,n),error:null}}catch(u){r.ffmpeg={found:!1,dir:null,error:u?.message??String(u)},t.push("\u5728 Toonflow \u7684\u5DE5\u5177\u8BBE\u7F6E\u91CC\u586B\u5199\u300CFFmpeg \u6240\u5728\u76EE\u5F55\u300D\u3002")}let s=y(),a=await ee(s),i=a?x(a.pid):!1,d=await G(e.port),c={port:e.port,baseUrl:d.baseUrl,running:d.reachable&&F(d.health),ready:d.reachable&&F(d.health)&&d.ready,owned:i&&a?.port===e.port,pid:i&&a?.port===e.port?a?.pid:null,portOccupied:d.reachable&&!F(d.health),health:d.health??null,healthStatus:d.healthStatus,readyStatus:d.readyStatus};if(i&&a.port!==e.port)c.ownedProcessOnOtherPort={pid:a.pid,port:a.port},t.push(`\u672C\u63D2\u4EF6\u542F\u52A8\u7684 Tela \u4ECD\u5728\u65E7\u7AEF\u53E3 ${a.port} \u8FD0\u884C\u3002\u5148\u8C03\u7528 telaStop\uFF0C\u518D\u6309\u914D\u7F6E\u7AEF\u53E3 ${e.port} \u542F\u52A8\u3002`);if(r.server=c,!c.ready)if(c.portOccupied)t.push(`\u7AEF\u53E3 ${e.port} \u88AB\u522B\u7684\u670D\u52A1\u5360\u7528\uFF0C\u8BF7\u66F4\u6362\u7AEF\u53E3\u6216\u505C\u6B62\u5360\u7528\u8005\u3002`);else if(!c.running)t.push("\u8C03\u7528 telaStart \u542F\u52A8\u672C\u5730 Tela \u670D\u52A1\u5E76\u52A0\u8F7D\u6A21\u578B\u3002");else t.push("Tela \u8FDB\u7A0B\u5DF2\u542F\u52A8\u4F46\u4ECD\u5728\u52A0\u8F7D\u6A21\u578B\uFF1B\u7A0D\u7B49\u7247\u523B\u540E\u518D\u6B21 telaStatus\u3002");try{let u=await ne();if(!u)r.provider={installed:!1,apiPort:null,error:"\u6CA1\u6709\u627E\u5230 Toonflow \u7684\u5A92\u4F53\u4F9B\u5E94\u5546\u63A5\u53E3\uFF1B\u8BF7\u786E\u8BA4 Toonflow \u684C\u9762\u5E94\u7528\u5728\u8FD0\u884C\u3002"},t.push("\u6253\u5F00 Toonflow \u684C\u9762\u7AEF\u540E\u91CD\u8BD5\u3002");else{let p=(await O(u.apiPort)).meta;if(r.provider=p?{installed:!0,apiPort:u.apiPort,fileName:p.fileName,id:p.id,label:p.label,version:p.version,revision:p.revision,loadError:p.loadError??""}:{installed:!1,apiPort:u.apiPort,error:null},!p)t.push("\u8C03\u7528 telaInstall \u628A\u5185\u7F6E\u7684 Tela \u5A92\u4F53\u4F9B\u5E94\u5546\u5B89\u88C5\u5230 Toonflow\u3002");else if(p.loadError)t.push(`Tela \u4F9B\u5E94\u5546\u52A0\u8F7D\u62A5\u9519\uFF1A${p.loadError}`);else if(p.id!==j)t.push(`telaLocalH3.ts \u5DF2\u88AB\u53E6\u4E00\u4E2A\u4F9B\u5E94\u5546\u4F7F\u7528\uFF08id=${p.id}\uFF09\uFF0C\u8BF7\u5148\u5904\u7406\u6587\u4EF6\u540D\u51B2\u7A81\u3002`)}}catch(u){r.provider={installed:!1,apiPort:null,error:u?.message??String(u)},t.push("\u6682\u65F6\u65E0\u6CD5\u8BFB\u53D6 Toonflow \u5A92\u4F53\u4F9B\u5E94\u5546\u5217\u8868\uFF0C\u7A0D\u540E\u91CD\u8BD5\u3002")}if(r.ok=r.tela.found&&!!r.models?.ok&&r.ffmpeg.found&&c.ready&&!!r.provider?.installed&&!r.provider?.loadError&&r.provider?.id===j,r.modelCenter=await K(e,n),r.ok)t.length=0,r.message="Tela \u670D\u52A1\u5DF2\u5C31\u7EEA\uFF0CToonflow \u7684 Tela \u4F9B\u5E94\u5546\u4E5F\u5DF2\u5B89\u88C5\u3002\u53EF\u4EE5\u5728\u89C6\u9891\u8282\u70B9\u9009\u62E9\u300C\u672C\u5730 Tela \xB7 MiniMax H3\uFF08Turbo8 / Ref2VA\uFF09\u300D\u5E76\u751F\u6210\u89C6\u9891\u3002";return r}async function Qe(e,n,t){let r=String(t?.action??"status");if(r==="status")return K(e,n);if(r==="stop")return $e(e);let o=t?.source==="hfmirror"?"hfmirror":"modelscope",l=!1,s;if(r==="start")return s=await he(e,n),W(s);if((await K(e,n)).running)s=await g(e.modelPort,"GET","/api/status");else s=await he(e,n),l=!0;let i=e.modelPort,d=null,c="";if(r==="download"){if(!t?.itemId)throw Error("action=download \u9700\u8981 itemId\uFF1B\u53EF\u5148\u7528 action=status \u67E5\u770B\u76EE\u5F55\u548C\u7F3A\u5931\u9879\u3002");d=await g(i,"POST","/api/downloads",{itemId:t.itemId,source:o}),c=`\u5DF2\u521B\u5EFA\u4E0B\u8F7D\u4EFB\u52A1 ${d.task.id}\uFF0C\u540E\u53F0\u4F1A\u65AD\u70B9\u7EED\u4F20\u5E76\u6821\u9A8C SHA-256\u3002`}else if(r==="missing")d=await g(i,"POST","/api/downloads/missing",{source:o}),c=d.started?.length?`\u5DF2\u4E3A ${d.started.length} \u4E2A\u7F3A\u5931\u7684\u5FC5\u9700\u6A21\u578B\u521B\u5EFA\u4E0B\u8F7D\u4EFB\u52A1\u3002`:"\u5F53\u524D\u914D\u7F6E\u6240\u9700\u7684\u6A21\u578B\u5DF2\u7ECF\u9F50\u5168\uFF0C\u6CA1\u6709\u65B0\u4E0B\u8F7D\u3002\u53EF\u9009\u6587\u672C\u7F16\u7801\u5668 INT8 \u4E0D\u4F1A\u81EA\u52A8\u4E0B\u8F7D\u3002";else if(r==="pause"||r==="resume"||r==="cancel"){if(!t?.taskId)throw Error(`action=${r} \u9700\u8981 taskId\uFF1B\u53EF\u5148\u7528 action=status \u67E5\u770B\u4EFB\u52A1\u3002`);d=await g(i,"POST",`/api/downloads/${encodeURIComponent(t.taskId)}/${r}`,{}),c=r==="pause"?"\u5DF2\u6682\u505C\uFF0C\u65AD\u70B9\u4FDD\u7559\u3002":r==="resume"?"\u5DF2\u7EE7\u7EED\u4E0B\u8F7D\u3002":"\u5DF2\u53D6\u6D88\uFF0C\u672A\u5B8C\u6210\u7F13\u5B58\u5DF2\u6E05\u9664\u3002"}else if(r==="verify"){if(!t?.itemId)throw Error("action=verify \u9700\u8981 itemId\u3002");d=await g(i,"POST","/api/verify",{itemId:t.itemId}),c=`\u5DF2\u5F00\u59CB\u6821\u9A8C ${t.itemId}\uFF0C\u5B8C\u6210\u540E\u4F1A\u66F4\u65B0\u72B6\u6001\u3002`}else throw Error(`\u4E0D\u652F\u6301\u6A21\u578B\u4E2D\u5FC3\u64CD\u4F5C\uFF1A${r}`);let u=await g(i,"GET","/api/status");return{...W(u),serviceStarted:l,changedTask:d?.task?{id:d.task.id,itemId:d.task.itemId,status:d.task.status}:void 0,message:c}}function ze(e,n){let t={type:"object",properties:{},additionalProperties:!1};return[T("telaStatus","\u68C0\u67E5 Tela \u4E0E Toonflow \u4F9B\u5E94\u5546","\u68C0\u67E5\u672C\u673A Tela \u53EF\u6267\u884C\u6587\u4EF6\u3001\u6A21\u578B\u6587\u4EF6\u3001FFmpeg\u3001Tela \u670D\u52A1\u7AEF\u53E3\u548C Toonflow \u91CC Tela \u5A92\u4F53\u4F9B\u5E94\u5546\u7684\u5B89\u88C5/\u52A0\u8F7D\u72B6\u6001\u3002\u53EA\u8BFB\uFF0C\u4E0D\u542F\u52A8\u670D\u52A1\u4E5F\u4E0D\u6539\u8BBE\u7F6E\u3002\u5148\u8C03\u7528\u5B83\u51B3\u5B9A\u4E0B\u4E00\u6B65\uFF1Bok=true \u8868\u793A\u53EF\u4EE5\u5728 Toonflow \u89C6\u9891\u8282\u70B9\u4E2D\u7528 Tela \u751F\u6210\u3002",t,async()=>Ge(e,n)),T("telaInstall","\u5B89\u88C5/\u66F4\u65B0 Tela \u4F9B\u5E94\u5546","\u628A\u5185\u7F6E\u7684 Toonflow \u5A92\u4F53\u4F9B\u5E94\u5546\uFF08\u6807\u7B7E\u300C\u672C\u5730 Tela \xB7 MiniMax H3\uFF08Turbo8 / Ref2VA\uFF09\u300D\uFF0C\u6A21\u578B\u300CMiniMax H3 Turbo8\uFF08\u5E26\u539F\u751F\u97F3\u9891\uFF09\u300D\u53CA\u300CMiniMax H3 Ref2VA Pika6\uFF08\u53C2\u8003\u4E3B\u4F53 \xB7 \u539F\u751F\u97F3\u9891\uFF09\u300D\uFF09\u6821\u9A8C\u540E\u5B89\u88C5\u5230 Toonflow\u3002\u4F1A\u5148\u68C0\u67E5\u4E24\u4E2A DiT \u5E95\u5EA7\u3001Pika LoRA \u7B49\u6A21\u578B\u662F\u5426\u9F50\u5168\u3002\u5DF2\u5B89\u88C5\u65F6\u4EC5\u5728\u6E90\u7801\u53D8\u5316\u65F6\u7528 revision \u5B89\u5168\u66F4\u65B0\uFF1B\u4E0D\u4F1A\u4FEE\u6539\u539F\u6709 ComfyUI \u4F9B\u5E94\u5546\u3002\u65E0\u9700\u4E5F\u4E0D\u4EE3\u8868\u670D\u52A1\u5DF2\u542F\u52A8\u3002",t,async()=>Ce(e,n)),T("telaStart","\u542F\u52A8 Tela \u670D\u52A1","\u542F\u52A8\u672C\u63D2\u4EF6\u81EA\u5E26\u7684\u672C\u5730\u517C\u5BB9\u670D\u52A1\u6865\uFF0C\u4EC5\u76D1\u542C 127.0.0.1 \u7684\u914D\u7F6E\u7AEF\u53E3\uFF0C\u9ED8\u8BA4 18765\u3002Tela v0.6.1 \u7684 HTTP serve \u5728\u53C2\u8003\u56FE\u8BF7\u6C42\u4E0A\u6709\u5185\u90E8\u9501\u9519\u8BEF\uFF0C\u56E0\u6B64\u670D\u52A1\u6865\u628A\u6BCF\u4E2A\u89C6\u9891\u4EFB\u52A1\u4EA4\u7ED9\u5B98\u65B9 Tela CLI render \u4E32\u884C\u6267\u884C\uFF0C\u4E0D\u4FEE\u6539 Tela \u5B89\u88C5\u3002\u751F\u6210\u8BF7\u6C42\u7684 model \u53EF\u5728 FL2VA \u4E0E Ref2VA \u95F4\u5207\u6362\uFF0C\u4E24\u4E2A\u6A21\u578B\u7684 LoRA\u3001\u91C7\u6837\u5668\u4E0E\u65F6\u95F4\u6B65\u6309\u6BCF\u6B21\u8BF7\u6C42\u5206\u522B\u8BBE\u7F6E\uFF1B\u6BCF\u4E2A\u4EFB\u52A1\u6309\u9700\u52A0\u8F7D\u6A21\u578B\uFF0C\u9996\u4E2A\u4EFB\u52A1\u53EF\u80FD\u591A\u7B49\u6570\u5341\u79D2\u3002\u670D\u52A1\u5728\u5DE5\u5177\u8C03\u7528\u7ED3\u675F\u540E\u7EE7\u7EED\u8FD0\u884C\uFF1B\u5DF2\u5728\u8FD0\u884C\u65F6\u76F4\u63A5\u8FD4\u56DE\u73B0\u6709\u72B6\u6001\u3002",t,async()=>Ue(e,n)),T("telaStop","\u505C\u6B62\u672C\u63D2\u4EF6\u542F\u52A8\u7684 Tela \u670D\u52A1","\u53EA\u505C\u6B62\u7531\u672C\u63D2\u4EF6\u901A\u8FC7 telaStart \u542F\u52A8\u5E76\u8BB0\u5F55\u5728 ~/.telaForToonflow/server.json \u91CC\u7684\u672C\u5730\u670D\u52A1\u6865\u53CA\u5176\u5F53\u524D Tela CLI \u4EFB\u52A1\uFF1B\u4E0D\u4F1A\u7ED3\u675F\u5176\u4ED6\u7A0B\u5E8F\u6216\u5176\u4ED6 Tela \u5B9E\u4F8B\u3002\u505C\u6B62\u670D\u52A1\u4E0D\u4F1A\u5378\u8F7D Toonflow \u91CC\u7684 Tela \u4F9B\u5E94\u5546\u3002",t,async()=>Je()),T("telaUninstall","\u5378\u8F7D Tela \u4F9B\u5E94\u5546","\u53EA\u4ECE Toonflow \u5220\u9664\u672C\u63D2\u4EF6\u5B89\u88C5\u7684 telaLocalH3.ts \u4F9B\u5E94\u5546\u6587\u4EF6\uFF08\u6309 revision \u5B89\u5168\u5220\u9664\uFF09\uFF1B\u4E0D\u4F1A\u5220\u9664\u5176\u4ED6\u4F9B\u5E94\u5546\uFF0C\u4E5F\u4E0D\u4F1A\u5220\u9664 Tela \u7A0B\u5E8F\u3001\u6A21\u578B\u6216\u670D\u52A1\u3002\u5378\u8F7D\u540E\u82E5\u8FD8\u8981\u4F7F\u7528\uFF0C\u9700\u518D\u6B21 telaInstall\u3002",t,async()=>Ve()),T("telaLogs","\u67E5\u770B Tela \u670D\u52A1\u65E5\u5FD7","\u8BFB\u53D6\u672C\u63D2\u4EF6\u542F\u52A8 Tela \u670D\u52A1\u65F6\u5199\u5165\u7684\u65E5\u5FD7\u672B\u5C3E\uFF08~/.telaForToonflow/tela-server.log\uFF09\uFF0C\u7528\u4E8E\u6392\u67E5\u542F\u52A8\u5931\u8D25\u3001\u6A21\u578B\u52A0\u8F7D\u6216\u751F\u6210\u62A5\u9519\u3002\u4E0D\u4FEE\u6539\u4EFB\u4F55\u5185\u5BB9\u3002",ge(k.object({lines:k.number().int().min(1).max(400).default(80).describe("\u8981\u8BFB\u53D6\u7684\u65E5\u5FD7\u672B\u5C3E\u884C\u6570\uFF0C\u9ED8\u8BA4 80\uFF0C\u6700\u591A 400")})),async(r)=>{let o=Math.max(1,Math.min(400,Number(r?.lines??80)||80)),l=await Q(y(),o);return{lines:o,logFile:Z(y()),text:l||"\u6682\u65E0\u65E5\u5FD7\u6587\u4EF6\u6216\u65E5\u5FD7\u4E3A\u7A7A\u3002"}}),T("telaModels","Tela \u6A21\u578B\u4E2D\u5FC3\uFF1A\u8865\u6A21\u578B\u4E0E\u770B\u4E0B\u8F7D","\u7BA1\u7406\u72EC\u7ACB\u7684 Tela \u6A21\u578B\u4E2D\u5FC3\u540E\u53F0\uFF08\u9ED8\u8BA4 http://127.0.0.1:18766\uFF0C\u4EC5\u672C\u673A\u76D1\u542C\uFF09\u3002\u753B\u5E03\u4E2D\u7684\u300CTela \u6A21\u578B\u4E2D\u5FC3\u300D\u8282\u70B9\u662F\u5B83\u7684\u56FE\u5F62\u754C\u9762\uFF0C\u53EF\u67E5\u770B\u5168\u90E8\u6A21\u578B\u3001\u8FDB\u5EA6\u3001\u7528\u6309\u94AE\u4E0B\u8F7D\u3001\u6682\u505C\u3001\u7EED\u4F20\u548C\u6821\u9A8C\u6587\u4EF6\uFF1B\u5DE5\u5177\u4FA7 action=status \u53EA\u8BFB\u67E5\u770B\uFF0Caction=start \u542F\u52A8\uFF08\u8282\u70B9\u754C\u9762\u4E5F\u9700\u8981\u540E\u53F0\u8FD0\u884C\uFF09\uFF0Caction=stop \u505C\u6B62\u5E76\u4FDD\u7559\u4E0B\u8F7D\u65AD\u70B9\uFF0Caction=missing \u6309\u5F53\u524D\u63D2\u4EF6\u914D\u7F6E\u4E00\u952E\u8865\u9F50\u5168\u90E8\u7F3A\u5931\u5FC5\u9700\u6A21\u578B\uFF0Caction=download \u9700 itemId \u5E76\u53EF\u9009 source=modelscope|hfmirror\uFF0Caction=pause/resume/cancel \u9700 taskId\uFF0Caction=verify \u9700 itemId \u6821\u9A8C\u5DF2\u5B89\u88C5\u6587\u4EF6\u7684 SHA-256\u3002\u4E0B\u8F7D\u540E\u53F0\u4E0D\u56E0\u5BF9\u8BDD\u7ED3\u675F\u800C\u505C\u6B62\uFF1B\u53EF\u9009\u62E9 ModelScope \u6216 HF-Mirror\uFF0C\u6587\u4EF6\u5199\u5165 .part\uFF0C\u5B8C\u6210\u540E\u6821\u9A8C SHA-256 \u518D\u8F6C\u6B63\u3002\u4E0B\u8F7D\u4F1A\u5360\u6EE1\u78C1\u76D8\u548C\u7F51\u7EDC\uFF0C\u5F00\u59CB\u524D\u786E\u8BA4\u6A21\u578B\u6839\u76EE\u5F55\u53CA\u5269\u4F59\u7A7A\u95F4\uFF1B\u4E0D\u8981\u81EA\u52A8\u91CD\u4E0B\u5DF2\u7ECF\u5B8C\u6574\u7684\u6A21\u578B\u3002",ge(k.object({action:k.enum(["status","start","stop","missing","download","pause","resume","cancel","verify"]).default("status").describe("\u64CD\u4F5C\uFF1Astatus/start/stop \u7BA1\u7406\u670D\u52A1\uFF1Bmissing/download/pause/resume/cancel/verify \u7BA1\u7406\u6A21\u578B\u548C\u4E0B\u8F7D\u4EFB\u52A1\u3002"),itemId:k.string().max(100).optional().describe("\u6A21\u578B id\uFF1Afl2vInt8\u3001ref2vInt8\u3001textNvfp4\u3001textInt8\u3001videoVae\u3001audioVae\u3001turbo8Fl2v\u3001pikaRef2v\u3002download/verify \u65F6\u5FC5\u586B\u3002"),taskId:k.string().max(160).optional().describe("\u4E0B\u8F7D\u4EFB\u52A1 id\uFF0C\u4F8B\u5982 download-ref2vInt8\uFF1Bpause/resume/cancel \u65F6\u5FC5\u586B\u3002"),source:k.enum(["modelscope","hfmirror"]).optional().describe("\u4E0B\u8F7D\u6E90\uFF0C\u9ED8\u8BA4 modelscope\uFF1Bhfmirror \u4E3A hf-mirror.com\u3002")})),async(r)=>Qe(e,n,r))]}var We={validateConfig:me,createTools(e){let n=me(e?.config??{}),t=typeof e?.cwd==="string"&&e.cwd?e.cwd:process.cwd();return ze(n,t)}},ut=We;export{ut as default};

@@ -1,0 +1,9 @@
+{
+  "type": "node",
+  "name": "telaModelCenter",
+  "displayName": "Tela 模型中心",
+  "author": "evlon",
+  "github": "https://github.com/evlon/tela-for-toonflow",
+  "description": "在画布里查看 Tela 所需权重、下载来源与进度，并管理下载、暂停、继续和本地校验。",
+  "prompt": "把「Tela 模型中心」节点放到画布上即可打开本机 Tela 模型管理面板。模型后台由 telaForToonflow 工具插件启动；这个节点只做界面，不参与视频生成，也没有输入输出端口。"
+}

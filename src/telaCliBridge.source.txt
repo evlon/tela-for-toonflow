@@ -1,0 +1,278 @@
+// Tela CLI bridge for telaForToonflow. Runs under Toonflow's bundled Bun runtime.
+// Tela v0.6.1 serve can fail reference-image jobs in admission::Ledger::refresh;
+// this bridge launches the official one-shot CLI for each generation instead.
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+
+const flags = {};
+for (let i = 2; i < process.argv.length; i += 2) flags[process.argv[i].replace(/^--/, "")] = process.argv[i + 1];
+const port = Number(flags.port);
+const exe = flags.exe;
+const modelsDir = flags.models;
+const ffmpegDir = flags.ffmpeg;
+const textQuant = flags["text-quant"] || "nvfp4a8";
+const spark = flags.spark || "on";
+const logFile = flags.log;
+const workRoot = flags.work;
+if (!port || !exe || !modelsDir || !logFile || !workRoot) {
+  console.error("telaCliBridge: missing required arguments");
+  process.exit(2);
+}
+fs.mkdirSync(workRoot, { recursive: true });
+
+function log(message) {
+  try { fs.appendFileSync(logFile, `[bridge ${new Date().toISOString()}] ${message}\n`, "utf8"); } catch {}
+}
+function sendJson(res, status, body) {
+  const data = Buffer.from(JSON.stringify(body));
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": data.length, "Cache-Control": "no-store" });
+  res.end(data);
+}
+function readBody(req, limit = 256 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", chunk => {
+      size += chunk.length;
+      if (size > limit) { reject(new Error("request body too large")); req.destroy(); return; }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+const jobs = new Map();
+const queue = [];
+let active = null;
+let stopping = false;
+
+function publicJob(job) {
+  const now = Date.now();
+  const start = job.startedAt ?? job.createdAt;
+  const end = job.completedAt ?? now;
+  return {
+    id: job.id, object: "video", model: job.model, status: job.status, progress: job.progress,
+    frames: job.frames, created_at: Math.floor(job.createdAt / 1000), started_at: job.startedAt ? Math.floor(job.startedAt / 1000) : null,
+    completed_at: job.completedAt ? Math.floor(job.completedAt / 1000) : null,
+    elapsed_s: (end - start) / 1000,
+    error: job.error ? { code: "server_error", message: job.error } : null,
+  };
+}
+function finish(job, status, error) {
+  job.status = status;
+  job.completedAt = Date.now();
+  job.error = error || null;
+  if (status === "completed") job.progress = 100;
+  log(`job ${job.id} ${status}${error ? ": " + error : ""} elapsed_s=${((job.completedAt - job.startedAt) / 1000).toFixed(1)}`);
+}
+function decodeDataUri(value) {
+  if (typeof value !== "string" || !value.startsWith("data:")) throw new Error("reference is not a data URI");
+  const comma = value.indexOf(",");
+  if (comma < 0) throw new Error("reference data URI has no payload");
+  const header = value.slice(5, comma);
+  const mime = header.split(";")[0] || "application/octet-stream";
+  const body = value.slice(comma + 1);
+  const bytes = header.includes(";base64") ? Buffer.from(body, "base64") : Buffer.from(decodeURIComponent(body), "utf8");
+  if (!bytes.length) throw new Error("reference data URI is empty");
+  const ext = mime === "image/png" ? ".png" : mime === "image/jpeg" ? ".jpg" : mime === "image/webp" ? ".webp" : ".bin";
+  return { bytes, ext };
+}
+function toCliRefs(value, dir, prefix) {
+  if (!Array.isArray(value)) return [];
+  const paths = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const item = value[index];
+    if (!item || typeof item !== "object") throw new Error("reference entry is invalid");
+    const image = decodeDataUri(item.data);
+    const file = path.join(dir, `${prefix}-${index + 1}${image.ext}`);
+    fs.writeFileSync(file, image.bytes);
+    paths.push({ file, size: typeof item.size === "string" ? item.size : "" });
+  }
+  return paths;
+}
+function buildArgs(job, request) {
+  const args = ["render", "--models", modelsDir, "--checkpoint", job.model,
+    "--quant", "dit=int8", "--quant", `text=${textQuant}`, "--quant", "vae-video-dec=int8",
+    "--spark", spark, "--preview", "off", "--vram-budget", "auto"];
+  const options = Array.isArray(request.options) ? request.options : [];
+  for (const option of options) {
+    if (typeof option !== "string") continue;
+    const eq = option.indexOf("=");
+    if (eq <= 0) continue;
+    const key = option.slice(0, eq);
+    const value = option.slice(eq + 1);
+    if (key === "lora") { if (value.toLowerCase() !== "none" && value) args.push("--lora", value); }
+    else if (key === "sampler") args.push("--sampler", value);
+    else if (key === "steps") args.push("--steps", value);
+    else if (key === "cfg") args.push("--cfg", value);
+    else if (key === "shift") args.push("--shift", value);
+    else if (key === "knots") args.push("--knots", value);
+  }
+  for (const image of job.firstFrames) args.push("--first-frame", image);
+  for (const image of job.lastFrames) args.push("--last-frame", image);
+  for (const ref of job.refs) args.push("--ref", ref.size ? `${ref.file}:${ref.size}` : ref.file);
+  if (typeof request.size === "string" && /^\d+x\d+$/.test(request.size)) args.push("--size", request.size);
+  if (Number.isInteger(request.frames) && request.frames > 0) args.push("--frames", String(request.frames));
+  if (request.seed !== undefined && request.seed !== null) args.push("--seed", String(request.seed));
+  if (typeof request.audio === "string" && request.audio) args.push("--audio", request.audio);
+  args.push("--prompt", "@" + job.promptFile, "-o", job.outputFile);
+  return args;
+}
+function runNext() {
+  if (active || stopping) return;
+  const job = queue.shift();
+  if (!job) return;
+  active = job;
+  job.startedAt = Date.now();
+  job.status = "running";
+  job.progress = 1;
+  let tail = "";
+  let args;
+  try { args = buildArgs(job, job.request); } catch (error) { active = null; finish(job, "failed", String(error?.message ?? error)); runNext(); return; }
+  log(`job ${job.id} launching CLI model=${job.model} frames=${job.frames}`);
+  const env = { ...process.env };
+  const inheritedPath = Object.keys(env).filter(key => key.toLowerCase() === "path").map(key => env[key]).find(value => typeof value === "string") ?? "";
+  for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key];
+  env.PATH = [ffmpegDir, path.dirname(exe), inheritedPath].filter(Boolean).join(path.delimiter);
+  env.TELA_MODELS = modelsDir;
+  let child;
+  try {
+    child = spawn(exe, args, { cwd: workRoot, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (error) { active = null; finish(job, "failed", String(error?.message ?? error)); runNext(); return; }
+  job.child = child;
+  const logFd = fs.openSync(logFile, "a");
+  const consume = chunk => {
+    try { fs.writeSync(logFd, chunk); } catch {}
+    tail = (tail + chunk.toString("utf8")).slice(-4000);
+    const matches = [...tail.matchAll(/step\s+(\d+)\s*\/\s*(\d+)/gi)];
+    if (matches.length) { const m = matches[matches.length - 1]; const v = Math.round(Number(m[1]) / Math.max(1, Number(m[2])) * 95); if (v > job.progress) job.progress = Math.min(95, v); }
+  };
+  child.stdout.on("data", consume);
+  child.stderr.on("data", consume);
+  child.on("error", error => { job.spawnError = String(error?.message ?? error); });
+  child.on("close", (code, signal) => {
+    try { fs.closeSync(logFd); } catch {}
+    job.child = null;
+    active = null;
+    if (job.status === "cancelled") {
+      job.completedAt = job.completedAt || Date.now();
+      log(`job ${job.id} cancelled child_code=${code} signal=${signal}`);
+      if (stopping) setTimeout(() => process.exit(0), 150).unref?.();
+      runNext();
+      return;
+    }
+    let ok = false;
+    try { ok = code === 0 && fs.statSync(job.outputFile).size > 0; } catch {}
+    if (ok) finish(job, "completed");
+    else {
+      let message = job.spawnError || `Tela CLI exited with code ${code}${signal ? " (" + signal + ")" : ""}`;
+      const useful = tail.split(/\r?\n/).map(s => s.trim()).filter(s => s && !s.startsWith("[") && !s.startsWith("render ·") && !s.startsWith("clip ")).slice(-3).join(" | ");
+      if (useful) message += ": " + useful.slice(0, 1200);
+      finish(job, "failed", message);
+    }
+    runNext();
+  });
+}
+
+function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  for (const job of queue.splice(0)) { job.status = "cancelled"; job.completedAt = Date.now(); }
+  try { server.close(); } catch {}
+  if (active?.child) {
+    const child = active.child;
+    active.status = "cancelled";
+    active.completedAt = Date.now();
+    try { child.kill("SIGTERM"); } catch {}
+    setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 3000).unref?.();
+    setTimeout(() => process.exit(0), 5500).unref?.();
+  } else {
+    setTimeout(() => process.exit(0), 300).unref?.();
+  }
+}
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
+process.on("uncaughtException", error => { log(`uncaughtException: ${error?.stack ?? error}`); });
+process.on("unhandledRejection", error => { log(`unhandledRejection: ${error?.stack ?? error}`); });
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    const pathname = url.pathname;
+    if (req.method === "GET" && pathname === "/health") {
+      return sendJson(res, 200, { ok: true, ready: true, status: "ok", version: "0.6.1", implementation: "tela-cli-bridge", jobs_in_progress: active ? 1 : 0, jobs_queued: queue.length, jobs_total: jobs.size, vram_loaded: false });
+    }
+    if (req.method === "GET" && pathname === "/readyz") return sendJson(res, 200, { ready: true });
+    if (req.method === "POST" && pathname === "/__bridge/shutdown") { sendJson(res, 200, { stopping: true }); setImmediate(shutdown); return; }
+    if (req.method === "POST" && pathname === "/v1/videos") {
+      const raw = await readBody(req);
+      let request;
+      try { request = JSON.parse(raw.toString("utf8")); } catch { return sendJson(res, 400, { error: { message: "request body is not valid JSON" } }); }
+      if (!request || typeof request !== "object" || typeof request.prompt !== "string" || !request.prompt.trim() || typeof request.model !== "string" || !request.model.trim()) {
+        return sendJson(res, 400, { error: { message: "prompt and model are required" } });
+      }
+      const id = "vid_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10);
+      const dir = path.join(workRoot, "jobs", id);
+      fs.mkdirSync(dir, { recursive: true });
+      const promptFile = path.join(dir, "prompt.txt");
+      fs.writeFileSync(promptFile, request.prompt, "utf8");
+      let refs = [];
+      let firstFrames = [];
+      let lastFrames = [];
+      try {
+        refs = toCliRefs(request.refs, dir, "ref");
+        firstFrames = toCliRefs(request.first_frame ? [request.first_frame] : [], dir, "first").map(item => item.file);
+        lastFrames = toCliRefs(request.last_frame ? [request.last_frame] : [], dir, "last").map(item => item.file);
+      } catch (error) { return sendJson(res, 400, { error: { message: String(error?.message ?? error) } }); }
+      const job = { id, request, model: request.model, frames: Number(request.frames) || 0, promptFile, outputFile: path.join(dir, "output.mp4"), refs, firstFrames, lastFrames,
+        status: "queued", progress: 0, createdAt: Date.now(), startedAt: null, completedAt: null, error: null, child: null };
+      jobs.set(id, job);
+      queue.push(job);
+      log(`job ${id} queued model=${job.model} frames=${job.frames} refs=${refs.length}`);
+      runNext();
+      return sendJson(res, 202, publicJob(job));
+    }
+    if (pathname.startsWith("/v1/videos/")) {
+      const parts = pathname.slice("/v1/videos/".length).split("/");
+      const id = decodeURIComponent(parts[0] || "");
+      const job = jobs.get(id);
+      if (!job) return sendJson(res, 404, { error: { message: "video job not found" } });
+      if (req.method === "GET" && parts.length === 1) return sendJson(res, 200, publicJob(job));
+      if (req.method === "GET" && parts.length === 2 && parts[1] === "content") {
+        if (job.status !== "completed") return sendJson(res, 409, { error: { message: "video is not completed" } });
+        let stat;
+        try { stat = fs.statSync(job.outputFile); } catch { return sendJson(res, 404, { error: { message: "output file is missing" } }); }
+        const range = req.headers.range;
+        if (range) {
+          const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+          if (match) {
+            const start = match[1] ? Number(match[1]) : 0;
+            const end = match[2] ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
+            if (start <= end && start < stat.size) {
+              res.writeHead(206, { "Content-Type": "video/mp4", "Content-Length": end - start + 1, "Content-Range": `bytes ${start}-${end}/${stat.size}`, "Accept-Ranges": "bytes" });
+              return fs.createReadStream(job.outputFile, { start, end }).pipe(res);
+            }
+          }
+        }
+        res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": stat.size, "Accept-Ranges": "bytes", "Cache-Control": "no-store" });
+        return fs.createReadStream(job.outputFile).pipe(res);
+      }
+      if (req.method === "DELETE" && parts.length === 1) {
+        if (job.status === "queued") { const at = queue.indexOf(job); if (at >= 0) queue.splice(at, 1); job.status = "cancelled"; job.completedAt = Date.now(); return sendJson(res, 200, publicJob(job)); }
+        if (job.status === "running") { job.status = "cancelled"; job.completedAt = Date.now(); try { job.child?.kill("SIGTERM"); } catch {} return sendJson(res, 200, publicJob(job)); }
+        return sendJson(res, 200, publicJob(job));
+      }
+    }
+    return sendJson(res, 404, { error: { message: "not found" } });
+  } catch (error) {
+    log(`request error: ${error?.stack ?? error}`);
+    if (!res.headersSent) sendJson(res, 500, { error: { message: String(error?.message ?? error) } });
+    else { try { res.end(); } catch {} }
+  }
+});
+server.requestTimeout = 0;
+server.headersTimeout = 0;
+server.on("error", error => { log(`server error: ${error?.stack ?? error}`); process.exit(1); });
+server.listen(port, "127.0.0.1", () => log(`listening on 127.0.0.1:${port}; exe=${exe}; models=${modelsDir}; text=${textQuant}; spark=${spark}`));
