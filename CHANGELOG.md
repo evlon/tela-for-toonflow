@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0-dev.2 — 2026-12-28
+
+- Replace the permissive legacy bridge request with typed `POST /v1/tasks` protocol v1. Unknown fields, wrong protocol versions, unsupported recipe inputs and invalid values are rejected instead of silently ignored.
+- Make every accepted task resolve its checkpoint, LoRA stack, sampler and schedule from the recipe registry. Persist the effective CLI arguments, recipe revision, seed, prompt and input hashes, output hash, timings, whole-GPU VRAM samples, exit reason and per-job CLI log beside the output.
+- Keep CLI execution serial and isolated per job. Legacy untyped submission now fails with HTTP 410; legacy read, content and cancel endpoints remain available under `/v1/videos/{id}` while the provider uses `/v1/tasks/{id}`.
+- Verified with the bundled Bun runtime and a deterministic fake CLI: 50 protocol checks passed. No real GPU generation is claimed by that contract check.
+
 ## 1.5.0-dev.1 — 2026-12-28
 
 - Add the v1 Tela recipe registry under `src/recipes.ts`. The verified FL2VA Turbo8 and Ref2VA Pika6 recipes now generate both the provider model metadata and its complete per-request sampling payload.

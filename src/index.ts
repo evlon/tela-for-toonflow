@@ -564,15 +564,23 @@ async function mediaApi(apiPort: number, method: string, route: string, body?: u
   return json;
 }
 
-function providerSource(baseUrl: string, fl2vLoraFile: string) {
-  if (!providerTemplate.includes("__TELA_BASE_URL__")) throw new Error("内置的 Tela 供应商模板缺少服务地址占位符。");
-  if (!providerTemplate.includes("__RECIPE_REGISTRY__")) throw new Error("内置的 Tela 供应商模板缺少配方注册表占位符。");
+function resolvedRecipeRegistry(fl2vLoraFile: string) {
   const recipes = verifiedRecipes.map(recipe => ({
     ...recipe,
     loras: recipe.loras.map(lora => (FL2V_TURBO_LORA_FILES as readonly string[]).includes(lora.file) ? { ...lora, file: fl2vLoraFile } : lora),
   }));
-  const registry = { schemaVersion: 1, recipes };
-  return providerTemplate.replaceAll("__TELA_BASE_URL__", () => baseUrl).replace("__RECIPE_REGISTRY__", () => JSON.stringify(registry));
+  return { schemaVersion: 1, recipes };
+}
+
+function providerSource(baseUrl: string, fl2vLoraFile: string) {
+  if (!providerTemplate.includes("__TELA_BASE_URL__")) throw new Error("内置的 Tela 供应商模板缺少服务地址占位符。");
+  if (!providerTemplate.includes("__RECIPE_REGISTRY__")) throw new Error("内置的 Tela 供应商模板缺少配方注册表占位符。");
+  return providerTemplate.replaceAll("__TELA_BASE_URL__", () => baseUrl).replace("__RECIPE_REGISTRY__", () => JSON.stringify(resolvedRecipeRegistry(fl2vLoraFile)));
+}
+
+function bridgeSource(fl2vLoraFile: string) {
+  if (!bridgeTemplate.includes("__RECIPE_REGISTRY__")) throw new Error("内置的 Tela 批处理桥模板缺少配方注册表占位符。");
+  return bridgeTemplate.replace("__RECIPE_REGISTRY__", () => JSON.stringify(resolvedRecipeRegistry(fl2vLoraFile)));
 }
 
 function sourceRevision(source: string) {
@@ -722,7 +730,7 @@ async function startTela(config: ToolConfig, cwd: string) {
 
   if (!ownedAlive) {
     if (state) await unlink(statePath(runtimeDir)).catch(() => {});
-    await writeFile(bridgePath, bridgeTemplate, "utf8");
+    await writeFile(bridgePath, bridgeSource(path.basename(models.files.lora!)), "utf8");
     const args = buildBridgeArgs(config, modelsDir, exe, workDir, ffmpegDir, bridgePath, logFile);
     const env: Record<string, string | undefined> = { ...process.env };
     env.TELA_MODELS = modelsDir;
