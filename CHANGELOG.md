@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0-dev.1 — 2026-12-28
+
+- Add the v1 Tela recipe registry under `src/recipes.ts`. The verified FL2VA Turbo8 and Ref2VA Pika6 recipes now generate both the provider model metadata and its complete per-request sampling payload.
+- Keep the legacy provider metadata and both runtime request payloads equivalent to 1.4.2 in an offline contract check. No local Tela inference is claimed by that check.
+
 ## 1.4.2 — 2026-12-28
 
 - Prepare the public MIT-licensed repository under `evlon/tela-for-toonflow`.

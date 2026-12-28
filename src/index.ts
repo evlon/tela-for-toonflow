@@ -8,13 +8,12 @@ import os from "node:os";
 import providerTemplate from "./telaLocalH3.source.ts";
 import bridgeTemplate from "./telaCliBridge.source.ts";
 import modelServiceTemplate from "./telaModelService.source.ts";
+import { FL2V_TURBO_LORA_FILES, TELA_RECIPES } from "./recipes.ts";
 
 const providerFileName = "telaLocalH3.ts";
 const providerId = "telaLocalH3";
-const fl2vModelId = "h3Fl2vaTurbo8";
-const ref2vModelId = "h3Ref2vaPika6";
-const ref2vCheckpoint = "minimax_h3_ref2va_pruned_int8_convrot.safetensors";
-const pikaLoraName = "pika_h3_flex_ref2va_v1_bf16.safetensors";
+const verifiedRecipes = TELA_RECIPES.filter(recipe => recipe.verification === "verified");
+const recipeModelIds = verifiedRecipes.map(recipe => recipe.modelId);
 const defaultPort = 18765;
 const defaultModelPort = 18766;
 const modelClientHeader = "x-tela-model-client";
@@ -23,10 +22,6 @@ const textEncoders = {
   nvfp4a8: "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
   int8: "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
 };
-const loraNames = [
-  "minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors",
-  "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
-];
 
 type ToolConfig = {
   telaExe: string;
@@ -186,14 +181,27 @@ function findModel(modelsDir: string, fileName: string, folders: string[]) {
 
 function checkModels(modelsDir: string, textQuant: ToolConfig["textQuant"]) {
   const missing: string[] = [];
-  const dit = findModel(modelsDir, "minimax_h3_fl2va_pruned_int8_convrot.safetensors", ["diffusion_models"]);
-  if (!dit) missing.push("minimax_h3_fl2va_pruned_int8_convrot.safetensors（diffusion_models）");
+  const resolved = verifiedRecipes.map(recipe => {
+    const checkpoint = findModel(modelsDir, recipe.checkpoint, ["diffusion_models"]);
+    if (!checkpoint) missing.push(`${recipe.checkpoint}（diffusion_models，${recipe.label} 的模型底座）`);
+    const loras = recipe.loras.map(lora => {
+      const candidates = (FL2V_TURBO_LORA_FILES as readonly string[]).includes(lora.file) ? FL2V_TURBO_LORA_FILES : [lora.file];
+      const found = candidates.map(name => findModel(modelsDir, name, ["loras"])).find(Boolean) ?? null;
+      if (!found) missing.push(`${candidates[0]}（loras，${recipe.label} 所需 LoRA）`);
+      return { file: lora.file, path: found, name: found ? candidates.find(name => name === path.basename(found)) ?? lora.file : lora.file };
+    });
+    return { recipe, checkpoint, loras };
+  });
+  const fl2v = resolved.find(item => !item.recipe.reference);
+  const ref2v = resolved.find(item => item.recipe.reference);
+  const dit = fl2v?.checkpoint ?? null;
+  const ref2vDit = ref2v?.checkpoint ?? null;
+  const lora = fl2v?.loras[0]?.name ?? null;
+  const pikaLora = ref2v?.loras[0]?.name ?? null;
   const videoVae = findModel(modelsDir, "minimax_h3_video_vae_int8_convrot.safetensors", ["vae"]);
   if (!videoVae) missing.push("minimax_h3_video_vae_int8_convrot.safetensors（vae）");
   const audioVae = findModel(modelsDir, "minimax_h3_audio_vae_fp32.safetensors", ["vae"]);
   if (!audioVae) missing.push("minimax_h3_audio_vae_fp32.safetensors（vae）");
-  const ref2vDit = findModel(modelsDir, ref2vCheckpoint, ["diffusion_models"]);
-  if (!ref2vDit) missing.push(`${ref2vCheckpoint}（diffusion_models，Ref2VA 参考主体模型底座）`);
 
   let textEncoder: string | null = null;
   if (textQuant === "auto") {
@@ -208,16 +216,18 @@ function checkModels(modelsDir: string, textQuant: ToolConfig["textQuant"]) {
     if (!textEncoder) missing.push(`${wanted}（text_encoders，当前选择 text=${textQuant}）`);
   }
 
-  let lora: string | null = null;
-  for (const name of loraNames) {
-    const found = findModel(modelsDir, name, ["loras"]);
-    if (found) { lora = name; break; }
-  }
-  if (!lora) missing.push(`${loraNames[0]}（loras，或者与 Tela 官方文件名一致的 8 步 FL2V Turbo LoRA）`);
-  const pikaLora = findModel(modelsDir, pikaLoraName, ["loras"]);
-  if (!pikaLora) missing.push(`${pikaLoraName}（loras，Ref2VA 的 Pika flex LoRA）`);
-
-  return { ok: missing.length === 0, dir: modelsDir, missing, files: { dit, ref2vDit, videoVae, audioVae, textEncoder, lora, pikaLora } };
+  return {
+    ok: missing.length === 0,
+    dir: modelsDir,
+    missing,
+    files: { dit, ref2vDit, videoVae, audioVae, textEncoder, lora, pikaLora },
+    recipes: resolved.map(item => ({
+      id: item.recipe.id,
+      modelId: item.recipe.modelId,
+      checkpoint: item.checkpoint,
+      loRAs: item.loras.map(lora => ({ ...lora, path: lora.path ? path.relative(modelsDir, lora.path) : null })),
+    })),
+  };
 }
 
 function isProcessAlive(pid: number) {
@@ -556,8 +566,13 @@ async function mediaApi(apiPort: number, method: string, route: string, body?: u
 
 function providerSource(baseUrl: string, fl2vLoraFile: string) {
   if (!providerTemplate.includes("__TELA_BASE_URL__")) throw new Error("内置的 Tela 供应商模板缺少服务地址占位符。");
-  if (!providerTemplate.includes("__FL2V_LORA__")) throw new Error("内置的 Tela 供应商模板缺少 FL2V LoRA 文件名占位符。");
-  return providerTemplate.replaceAll("__TELA_BASE_URL__", baseUrl).replaceAll("__FL2V_LORA__", fl2vLoraFile);
+  if (!providerTemplate.includes("__RECIPE_REGISTRY__")) throw new Error("内置的 Tela 供应商模板缺少配方注册表占位符。");
+  const recipes = verifiedRecipes.map(recipe => ({
+    ...recipe,
+    loras: recipe.loras.map(lora => (FL2V_TURBO_LORA_FILES as readonly string[]).includes(lora.file) ? { ...lora, file: fl2vLoraFile } : lora),
+  }));
+  const registry = { schemaVersion: 1, recipes };
+  return providerTemplate.replaceAll("__TELA_BASE_URL__", () => baseUrl).replace("__RECIPE_REGISTRY__", () => JSON.stringify(registry));
 }
 
 function sourceRevision(source: string) {
@@ -601,7 +616,7 @@ async function installProvider(config: ToolConfig, cwd: string) {
       revision: existing.revision,
       loadError: existing.loadError ?? "",
       baseUrl,
-      modelIds: [fl2vModelId, ref2vModelId],
+      modelIds: recipeModelIds,
       message: "Tela 供应商已是最新版本，无需更新。",
     };
   }
@@ -628,7 +643,7 @@ async function installProvider(config: ToolConfig, cwd: string) {
     revision: after.meta.revision,
     loadError: after.meta.loadError ?? "",
     baseUrl,
-    modelIds: [fl2vModelId, ref2vModelId],
+    modelIds: recipeModelIds,
     message: "Tela 供应商已安装到 Toonflow。视频节点中可选择「MiniMax H3 Turbo8（带原生音频）」或新增的「MiniMax H3 Ref2VA Pika6（参考主体 · 原生音频）」；首次使用前先启动 Tela 服务。",
   };
 }

@@ -1,6 +1,6 @@
 {
   "name": "telaForToonflow",
-  "version": "1.4.2",
+  "version": "1.5.0-dev.1",
   "description": "Toonflow tool plugin for the local Tela MiniMax H3 video provider and its downloadable model center.",
   "private": true
 }
