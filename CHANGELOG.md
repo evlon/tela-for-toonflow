@@ -1,5 +1,13 @@
 # Changelog
 
+## Tela Studio 0.1.8 — 2026-12-29
+
+- Add the independent Toonflow-native canvas node **Tela 成片**. It arranges already finished videos on one main track, trims selected clips, keeps or mutes each clip's original audio, mixes at most one independent audio track, and exports a new H.264 / AAC MP4 through Toonflow's own FFmpeg bridge. It does not start Tela, dispatch generation or manage model weights.
+- Add a single-workspace project record under `assets/<nodeId>/studio/project.json`, frozen video and audio snapshots, stable clip version digests, per-clip import and export integration, and a `Tela 成片` video output that points to the latest successful export. Each export is saved as a new `film-<exportId>.mp4` rather than overwriting an older finished film.
+- Detect changed workspace materials without altering existing clips. **保留旧版** ignores only that observed digest and reminds again when the content changes. **确认替换新版** moves the selected clip to a new immutable snapshot while retaining previous snapshots for traceability and rollback. Race checks reject a replacement whose source changed again before confirmation.
+- Verified on Windows 11 with an isolated real Toonflow workspace: two finished clips were trimmed, ordered through the node inspector, previewed, mixed with per-clip original audio and one independent bed, and exported as an 864×480, 24 fps MP4 with a 9.434-second container timeline. The video stream contains 226 frames at 9.416667 seconds and the AAC stream lasts 9.434 seconds. Decoded footage aligned with the frozen source at the trim point; decoded AAC matched the pre-encode reference mix at correlation 0.999763. Repeated export from the same frozen inputs produced byte-identical MP4s.
+- Exercise the update flow end to end: keep an old version, replace with a new digest, switch back to the original digest, and inspect the on-disk snapshots. Add `telaStudio/verified-studio.png` as a real window capture. Card pointer-drag reordering, trim-handle pointer drag, simultaneous update offers for several changed sources and parallel renders are not claimed as verified; the inspector move buttons, trim nudge buttons and one export at a time are the tested paths. Detailed evidence and limits live in `docs/verification.md`.
+
 ## 1.5.0-dev.6 — 2026-12-28
 
 - Typed bridge protocol v2 accepts reference video and separate audio inputs for Ref2VA Pika6: up to one MP4 (64 MB) and one audio file (32 MB) per task, with signature checks and clear validation failures. Reference video alone keeps its original audio (`--audio forced`); an independent audio reference generates a new soundtrack (`--audio generate`). Singularity V3 remains image-only.

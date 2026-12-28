@@ -2,9 +2,9 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> 非官方社区适配。把本机的 [Tela](https://github.com/sfumato-ai/tela) 推理引擎接入 [Toonflow](https://github.com/Toonflow/Toonflow)，提供带原生音频的 MiniMax H3 FL2VA 与 Ref2VA 视频供应商、本地服务管理和模型下载面板。Ref2VA Pika6 支持参考图片、参考视频与独立音频参考输入。插件代码以 MIT 许可开源；Tela、Toonflow、MiniMax H3 及其权重不包含在本仓库中。
+> 非官方社区适配。把本机的 [Tela](https://github.com/sfumato-ai/tela) 推理引擎接入 [Toonflow](https://github.com/Toonflow/Toonflow)，提供带原生音频的 MiniMax H3 FL2VA 与 Ref2VA 视频供应商、本地服务管理和模型下载面板，以及把已完成素材排成新成片的原生节点「Tela 成片」。Ref2VA Pika6 支持参考图片、参考视频与独立音频参考输入。插件代码以 MIT 许可开源；Tela、Toonflow、MiniMax H3 及其权重不包含在本仓库中。
 
-English overview: **Tela for Toonflow** is a community tool plugin plus canvas node that let Toonflow use a locally installed Tela engine for FL2VA and Ref2VA video generation with audio. Ref2VA Pika6 accepts reference images plus optional video and audio references; Singularity V3 accepts reference images only. It requires a separate Tela installation, model weights, and FFmpeg. The documentation below is in Chinese.
+English overview: **Tela for Toonflow** is a community tool plugin plus canvas nodes that let Toonflow use a locally installed Tela engine for FL2VA and Ref2VA video generation with audio. Ref2VA Pika6 accepts reference images plus optional video and audio references; Singularity V3 accepts reference images only. The optional Tela Studio node arranges finished clips on one timeline with trim, per-clip audio, independent audio and version-safe snapshots, then exports an MP4. It does not generate media. The generation path requires a separate Tela installation, model weights, and FFmpeg. The documentation below is in Chinese.
 
 把本机的 [Tela](https://github.com/sfumato-ai/tela) 视频推理引擎接成 Toonflow 的本地媒体供应商。装上这个工具插件后，Toonflow 的 Agent 可以安装供应商、启动或停止 Tela 服务并检查状态；画布里的视频节点随即可以选到 **本地 Tela · MiniMax H3（Turbo8 / Ref2VA / Singularity V3）**。
 
@@ -15,6 +15,7 @@ English overview: **Tela for Toonflow** is a community tool plugin plus canvas n
 - **服务管理：** `telaStart` 在后台启动本插件自带的本地兼容桥；桥把每个任务交给官方 `tela render` CLI 串行执行。`telaStop` 只停自己启动的桥及其当前任务，`telaStatus` 检查 Tela、模型、FFmpeg、端口、已有供应商和服务状态，`telaLogs` 读服务日志，`telaUninstall` 只卸载本插件添加的供应商文件。
 - **模型下载与管理：** `telaModels` 统一负责查询模型目录与下载任务、按当前配置补齐缺失模型、下载/暂停/继续/取消以及校验文件；`telaModelsStart` 单独启动模型中心后台。模型下载默认来自 ModelScope，也可以明确选择 HF-Mirror；Singularity V3 只从 HF-Mirror 下载。状态结果同时按配方列出所需底座、LoRA、文本编码器与 VAE 是否齐备并通过校验，不把“文件在磁盘上”当成“配方就绪”。
 - **配套画布节点：** 仓库里的 `telaModelCenter.umd.js` 是可选安装的独立节点插件。装上后，在 Toonflow 画布添加「Tela 模型中心」，即可先查看三条配方是否就绪、缺什么或待校验，再查看单个模型的占用空间、下载进度，并用按钮下载、暂停、继续、取消或校验文件。
+- **配套成片节点：** 仓库里的 `telaStudio/` 是另一个可选安装的原生节点插件。它在 Toonflow 当前工作区内编排已经完成的视频和音频，支持主视频轨片段排序与裁剪、逐段原声或静音、一条独立音轨、冻结源版本，并导出 H.264 / AAC 的 MP4。它不调用 Tela，也不生成素材。
 
 | 供应商里的模型 | 做什么 | 输入 |
 | --- | --- | --- |
@@ -68,6 +69,7 @@ English overview: **Tela for Toonflow** is a community tool plugin plus canvas n
 | `package.json`, `plugin.json`, `src/` | Toonflow 工具插件源码与元数据 |
 | `build/telaForToonflow.tool.js` | 可安装的工具插件产物 |
 | `telaModelCenter/` | 独立的画布节点插件，含 Vue 源码、元数据和产物 |
+| `telaStudio/` | 独立的「Tela 成片」原生节点，含 Vue 源码、元数据、预构建产物和验收截图 |
 | `docs/verification.md` | 本机实测、视觉验收、边界和未测范围 |
 | `docs/toonflow-native-studio-adr.md` | Tela Studio 作为 Toonflow 原生成片节点的方向、MVP 边界与验收 |
 | `LICENSE` | 本仓库原创代码的 MIT 许可证 |
@@ -76,7 +78,7 @@ English overview: **Tela for Toonflow** is a community tool plugin plus canvas n
 
 ### 方式 A：使用预构建产物
 
-在 Toonflow 的插件/工具安装入口选择 `build/telaForToonflow.tool.js` 安装并启用；也支持通过 Agent 的开发工具安装 `.tool.js`。安装完成后点击插件的设置按钮检查路径。要使用画布面板，再安装 `telaModelCenter/build/telaModelCenter.umd.js`。
+在 Toonflow 的插件/工具安装入口选择 `build/telaForToonflow.tool.js` 安装并启用；也支持通过 Agent 的开发工具安装 `.tool.js`。安装完成后点击插件的设置按钮检查路径。要使用模型中心，再安装 `telaModelCenter/build/telaModelCenter.umd.js`。要使用成片节点，另安装 `telaStudio/build/telaStudio.umd.js`；成片节点不需要 Tela 或模型权重。
 
 ### 方式 B：让 Toonflow 的 Agent 现场开发构建
 
@@ -165,6 +167,27 @@ Pika6 的完整输入是至少 1 张、最多 16 张参考图片，另可接 1 �
 
 「文本编码器 · INT8」是可选的备用项。RTX 5060 Ti 本机用 NVFP4-AWQ 文本编码器，不需要下载它；只有把工具设置里的 `textQuant` 改成 `int8` 或使用其他没有 NVFP4 支持的显卡时才需要。下载会占用网络和磁盘，开始前看清界面显示的可用空间。
 
+## Tela 成片节点
+
+生成和编排是两条独立的路径。「Tela 成片」在 Toonflow 的画布节点里剪接已经完成的素材，不启动 Tela、不切换模型、不管理显存，也不会因为装了这个节点就改动画布上原有的生成节点。
+
+![Tela 成片在 Toonflow 中的实际界面，显示两段视频、独立音轨、裁剪参数与导出栏](telaStudio/verified-studio.png)
+
+### 安装
+
+在 Toonflow 的节点插件安装入口选择 `telaStudio/build/telaStudio.umd.js`。然后在画布添加「Tela 成片」。也可以把 `telaStudio` 目录放进工作区的 `plugins/`，让 Agent 用 `developPlugin` 构建并安装；完整步骤和节点说明见 [Tela 成片说明](telaStudio/readme.md)。
+
+### 工作流
+
+1. 点击「工作区素材」选取已有成片。节点也提供了「上游成片」与「独立音频」输入端口；本次实机验收使用工作区素材入口，没有把画布连线输入列为通过项。
+2. 在右侧设置所选片段的入点、出点、原声或静音；用「← 提前」「延后 →」移动片段。界面也实现了裁剪把手和卡片拖放；本次实机验收实际使用的是按钮路径，没有把鼠标拖动列为通过项。
+3. 播放预览检查裁剪结果，再点「导出这份成片 →」。每次导出保存为 `assets/<节点目录>/studio/film-<导出ID>.mp4`，最近一次成功导出通过节点的「Tela 成片」输出交给下游。
+4. 首次加入的素材会冻结工作区内的快照。上游源文件或工作区素材变化后，点「检查更新」才会提示；「保留旧版」继续使用当前快照，「确认替换新版」切换到这个片段的新快照。旧快照保留在工程记录和磁盘里，不会因确认新版而被原地覆盖。
+
+### 已验证范围
+
+2026-12-29 在 Windows 11、Toonflow 桌面端和隔离工作区内实测：从真实画布节点装入两段已完成视频，保留第一段原声并裁切 0.6 秒，加入 5.18 秒独立环境音，导出 864×480、24 fps、容器时长 9.434 秒的 MP4。解码画面与冻结源的裁切对齐；解码音频与前 AAC 混音参考的相关系数为 0.999763。实测也覆盖源变化后保留旧版、确认替换、切回旧源，以及同输入重复导出的字节一致。测量方法、抽查帧和未测范围以[验证记录](docs/verification.md)为准。最初发布的节点只编排一根主视频轨、最多一条独立音频；没有多轨编辑器、字幕、转场或动画关键帧，详见 [Tela 成片说明](telaStudio/readme.md)。
+
 ## 任务协议与运行清单
 
 开发版 1.5.0-dev.2 把供应商到本地桥的请求改为带版本的类型化任务，并在每个任务旁记录可复查的运行清单。1.5.0-dev.6 将协议升级到 v2，新增参考视频与参考音频两类输入；正常使用 Toonflow 时不需要手工调用这些接口，供应商会按配方填写请求。协议、字段与清单内容见 [任务协议 v2](docs/bridge-protocol.md)。
@@ -211,6 +234,7 @@ Pika6 的完整输入是至少 1 张、最多 16 张参考图片，另可接 1 �
 - 供应商只调用本机回环 `http://127.0.0.1:18765`。提示词、参考图和成片只交给本机桥和本机官方 Tela CLI，不向任何第三方上传；Tela 本身是本地推理程序。下载模型是单独的手动操作，按所选源从 ModelScope 或 HF-Mirror 拉取权重，不上传本地素材。
 - 供应商运行在 Toonflow 的受限媒体供应商 VM 中，没有文件系统或子进程权限；图片通过 Toonflow 传入的请求素材读取，再以 data URI 提交给桥。最多 16 张参考图片；桥按类型化任务协议接收请求，并提供任务状态、运行清单与成片内容接口，Toonflow 照常取回成片。
 - 工具插件在 Toonflow 服务端以可信代码运行，会写入并启动 `~/.telaForToonflow/tela-cli-bridge.mjs`，按你的配置启动或结束本地桥及 `tela.exe` 子进程，并读写 `~/.telaForToonflow/` 的 `server.json`、`tela-server.log`、`work/`。参考图、提示词文本和输出成片会暂存在 `work/jobs/<任务ID>/`，不会自动清理；分享日志或工作目录前请自行检查是否含素材。请只安装来源可信的 `.tool.js`。
+- 「Tela 成片」通过 Toonflow 提供的节点文件与 FFmpeg 能力读写当前工作区，不直接调用 Tela，也不访问其他工作区。它会在节点自己的 `assets/<节点目录>/studio/` 下保存工程、素材快照和历史成片；分享工作区或将其换到另一台机器前，请自行检查这些文件。请只安装来源可信的节点产物。
 - Tela 的许可是 BUSL-1.1，每个版本发布 4 年后转 Apache-2.0；小规模或非生产通常免费，大规模商业生产、白标或托管竞品 API 可能需商业许可，以 Tela 仓库为准。H3 模型权重有各自许可。分享本插件不等于分发或转授 Tela 本体或模型的许可，请对方按 Tela 官方文档自行安装。
 - 本插件适配三种配置：FL2VA INT8 加 8 步 Turbo LoRA，Ref2VA INT8 加 Pika flex LoRA 的参考主体与可选视频/音频参考，以及独立可选的 Ref2VA Singularity V3 INT8 原生底座。Pika 使用适合 INT8 的 `fold` 融合，不使用 `branch`；V3 不加载 LoRA，仍只接受参考图片。三者都不提供水印开关、分段多镜头、二采、任意 LoRA、任意调度或开放参数表单。参考视频与独立音频输入只在 Pika6 上开放，数量上限各为 1；桥仍串行执行任务，每条任务独立冷加载模型。
 

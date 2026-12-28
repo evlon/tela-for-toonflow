@@ -1,0 +1,9 @@
+{
+  "type": "node",
+  "name": "telaStudio",
+  "displayName": "Tela 成片",
+  "author": "evlon",
+  "github": "https://github.com/evlon/tela-for-toonflow",
+  "description": "在 Toonflow 原生节点里编排已经完成的上游成片或工作区素材，裁剪、排序、保留原声或加入独立音轨，并导出新的 MP4。",
+  "prompt": "把「Tela 成片」节点放到画布上，连接已经完成的视频输出或打开节点的素材面板。这个节点只编排已有成片，不启动模型生图或生视频。"
+}
