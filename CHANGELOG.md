@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.0-dev.5 — 2026-12-28
+
+- Add the `ref2va-singularity-v3` recipe and provider model `h3Ref2vaSingularityV3` as an independently optional INT8 Ref2VA base. It uses Euler at 25 steps, CFG 1.0 and shift 6/3, with no LoRA parameters and Tela's default timesteps.
+- Mark V3 as optional in model-center service 1.2.0. A missing V3 checkpoint does not block either required recipe or count toward missing required downloads. Give each catalog item its own download sources so V3 uses HF-Mirror while shared models keep ModelScope as their default.
+- Update model-center node v1.0.5 to show required-recipe readiness separately from optional V3 readiness. Required models, optional V3 and the optional INT8 text encoder now have distinct labels.
+- Fix typed bridge v0.8.0 forwarding of reference images, its knots command-line representation and zero-LoRA recipes. V3 runs with `--lora none` and no `--knots` argument.
+- Make `telaInstall` stop and start the bridge owned by this plugin after a provider update so the new bridge and recipes take effect without changing unrelated processes or removing user nodes.
+- Run all three models end-to-end from Toonflow on the RTX 5060 Ti 16GB. E1 FL2VA and E2 Pika6 completed again on the updated path; V3 completed its first Toonflow render in 188.4 seconds. See the verification record for outputs, visual observations, audio measurements and remaining coverage limits.
+
 ## 1.5.0-dev.3 — 2026-12-28
 
 - Derive required model files from verified recipes instead of a second hard-coded list, and expose per-recipe dependency readiness with explicit missing, unverified, preparing and blocked states.

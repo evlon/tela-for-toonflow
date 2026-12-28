@@ -19,12 +19,12 @@
       </div>
 
       <section v-if="recipes.length" class="recipeList" aria-label="配方就绪状态">
-        <article v-for="recipe in recipes" :key="recipe.id" :class="['recipeCard', { isReady: recipe.ready }]">
+        <article v-for="recipe in recipes" :key="recipe.id" :class="['recipeCard', { isReady: recipe.ready, isOptional: recipe.optional && !recipe.ready }]">
           <div class="recipeTop">
             <span class="recipeName">{{ recipe.label }}</span>
-            <span :class="['recipeState', recipe.ready ? 'tone-ready' : 'tone-blocked']">{{ recipeStateLabel(recipe) }}</span>
+            <span :class="['recipeState', recipe.ready ? 'tone-ready' : recipe.optional ? 'tone-optional' : 'tone-blocked']">{{ recipeStateLabel(recipe) }}</span>
           </div>
-          <div v-if="recipe.ready" class="recipeHint">底座、LoRA、文本编码器与 VAE 均已校验，可在这个配方对应的视频节点使用。</div>
+          <div v-if="recipe.ready" class="recipeHint">该配方所需的模型均已校验，可在这个配方对应的视频节点使用。</div>
           <div v-else class="recipeBlockers">{{ blockerText(recipe) }}</div>
         </article>
       </section>
@@ -66,10 +66,10 @@
             <span :class="['stateText', 'tone-' + toneOf(item)]">{{ stateLabel(item) }}</span>
           </div>
           <div class="modelMeta">
-            <span>{{ item.required ? "必需" : "可选备用" }}</span>
+            <span>{{ modelRoleLabel(item) }}</span>
             <span>·</span>
-            <span v-if="item.required && !item.groups?.includes('text')">{{ gigabytes(item.bytes) }}</span>
-            <span v-if="item.required && !item.groups?.includes('text')">·</span>
+            <span v-if="!item.groups?.includes('text')">{{ gigabytes(item.bytes) }}</span>
+            <span v-if="!item.groups?.includes('text')">·</span>
             <span class="techName" :title="item.filename">{{ item.filename }}</span>
           </div>
 
@@ -120,10 +120,10 @@
             </template>
             <template v-else>
               <button type="button" class="actionButton isPrimary" :disabled="isPending(item)" @click="downloadItem(item)">
-                {{ isPending(item) ? "准备中…" : (item.optional ? "下载备用" : "下载") }}
+                {{ isPending(item) ? "准备中…" : (item.id === "singularityV3Int8" ? "下载 V3" : item.optional ? "下载备用" : "下载") }}
               </button>
               <span class="sizeHint">{{ gigabytes(item.bytes) }}</span>
-              <span v-if="item.optional" class="optionalHint">当前使用 NVFP4-AWQ，可选 INT8 便于排查兼容问题</span>
+              <span v-if="item.optionalHint" class="optionalHint">{{ item.optionalHint }}</span>
             </template>
           </footer>
         </article>
@@ -155,6 +155,8 @@ type ModelItem = {
   partialBytes?: number;
   filename: string;
   groups?: string[];
+  optionalHint?: string | null;
+  sources?: { id: string; label: string }[];
 };
 
 type ModelTask = {
@@ -191,6 +193,7 @@ type ModelRecipe = {
   id: string;
   modelId: string;
   label: string;
+  optional?: boolean;
   verification: string;
   ready: boolean;
   state: string;
@@ -216,7 +219,7 @@ const groupedModels = computed(() => {
   return [
     { id: "all", label: "全部", items: items.filter((item) => item.required) },
     { id: "fl2va", label: "FL2VA", items: items.filter((item) => ["fl2vInt8", "turbo8Fl2v"].includes(item.id)) },
-    { id: "ref2va", label: "Ref2VA", items: items.filter((item) => ["ref2vInt8", "pikaRef2v"].includes(item.id)) },
+    { id: "ref2va", label: "Ref2VA", items: items.filter((item) => ["ref2vInt8", "pikaRef2v", "singularityV3Int8"].includes(item.id)) },
     { id: "text", label: "文本", items: items.filter((item) => item.id === "textNvfp4") },
     { id: "optional", label: "可选", items: items.filter((item) => !item.required) },
   ];
@@ -225,10 +228,12 @@ const visibleModels = computed(() => groupedModels.value.find((entry) => entry.i
 const requiredTotal = computed(() => (status.value?.items || []).filter((item) => item.required).length);
 const requiredInstalled = computed(() => (status.value?.items || []).filter((item) => item.required && item.installed).length);
 const recipes = computed(() => status.value?.recipes || []);
-const recipesReady = computed(() => recipes.value.filter((recipe) => recipe.ready).length);
-const recipeSummaryReady = computed(() => recipes.value.length > 0 && recipesReady.value === recipes.value.length);
-const recipeSummaryText = computed(() => recipes.value.length
-  ? `${recipesReady.value} / ${recipes.value.length} 配方就绪 · ${requiredInstalled.value} / ${requiredTotal.value} 必需模型已安装`
+const requiredRecipes = computed(() => recipes.value.filter((recipe) => !recipe.optional));
+const recipesReady = computed(() => requiredRecipes.value.filter((recipe) => recipe.ready).length);
+const optionalRecipesReady = computed(() => recipes.value.filter((recipe) => recipe.optional && recipe.ready).length);
+const recipeSummaryReady = computed(() => requiredRecipes.value.length > 0 && recipesReady.value === requiredRecipes.value.length);
+const recipeSummaryText = computed(() => requiredRecipes.value.length
+  ? `${recipesReady.value} / ${requiredRecipes.value.length} 必需配方就绪 · ${requiredInstalled.value} / ${requiredTotal.value} 必需模型已安装${optionalRecipesReady.value ? ` · ${optionalRecipesReady.value} 个独立可选底座就绪` : ""}`
   : `${requiredInstalled.value} / ${requiredTotal.value} 必需模型已安装`);
 const diskTitle = computed(() => status.value?.modelsDir ? `模型目录：${status.value.modelsDir}` : "");
 
@@ -309,7 +314,13 @@ function stateLabel(item: ModelItem) {
 }
 
 function recipeStateLabel(recipe: ModelRecipe) {
+  if (recipe.optional && recipe.state === "missing") return "可选未下载";
   return { ready: "就绪", candidate: "候选未验证", preparing: "依赖准备中", missing: "缺模型", unverified: "待校验", partial: "缓存未完成", invalid: "文件异常", paused: "下载暂停", failed: "需处理" }[recipe.state] || "未就绪";
+}
+
+function modelRoleLabel(item: ModelItem) {
+  if (item.required) return "必需";
+  return item.id === "singularityV3Int8" ? "独立可选底座" : "可选备用";
 }
 
 function blockerText(recipe: ModelRecipe) {
@@ -368,7 +379,9 @@ async function withPending(item: ModelItem, action: () => Promise<void>) {
 
 function downloadItem(item: ModelItem) {
   return withPending(item, async () => {
-    await apiRequest("/api/downloads", { method: "POST", body: { itemId: item.id, source: "modelscope" } });
+    const source = item.sources?.[0];
+    if (!source) throw new Error("这个模型没有可用的下载源。");
+    await apiRequest("/api/downloads", { method: "POST", body: { itemId: item.id, source: source.id } });
     flash(`已开始下载「${item.name}」。`);
   });
 }
@@ -504,6 +517,10 @@ button:disabled {
   border-color: #285443;
   background: #192e2a;
 }
+.recipeCard.isOptional {
+  border-style: dashed;
+  background: #18242d;
+}
 .recipeTop {
   display: flex;
   align-items: center;
@@ -526,6 +543,9 @@ button:disabled {
 }
 .tone-blocked {
   color: #f0cc75;
+}
+.tone-optional {
+  color: #92b6c8;
 }
 .recipeHint, .recipeBlockers {
   margin-top: 3px;

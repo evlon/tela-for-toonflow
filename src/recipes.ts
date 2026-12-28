@@ -22,6 +22,7 @@ export type TelaRecipe = {
   label: string;
   description: string;
   verification: "verified" | "candidate";
+  optional?: boolean;
   reference: boolean;
   modes: Array<TelaVideoMode | TelaVideoMode[]>;
   checkpoint: string;
@@ -30,7 +31,7 @@ export type TelaRecipe = {
   steps: number;
   cfg: number;
   shift: string;
-  knots: string;
+  knots?: string;
   audio: "generate";
   durations: number[];
   resolutions: string[];
@@ -96,6 +97,29 @@ export const TELA_RECIPES: readonly TelaRecipe[] = [
     maxReferenceImages: 16,
     referenceSize: "0.92mp",
   },
+  {
+    schemaVersion: 1,
+    id: "ref2va-singularity-v3",
+    modelId: "h3Ref2vaSingularityV3",
+    label: "MiniMax H3 Ref2VA Singularity V3（参考主体 · 原生音频）",
+    description: "独立可选的原生底座，不加载 LoRA；Euler 25 步，接受 1–16 张参考图片。",
+    verification: "verified",
+    optional: true,
+    reference: true,
+    modes: [["imageReference:16"]],
+    checkpoint: "Minimax-h3_Singularity_ref2va_v3_pruned_int8.safetensors",
+    loras: [],
+    sampler: "euler",
+    steps: 25,
+    cfg: 1,
+    shift: "6/3",
+    audio: "generate",
+    durations,
+    resolutions,
+    ratios,
+    maxReferenceImages: 16,
+    referenceSize: "0.92mp",
+  },
 ];
 
 export const FL2V_TURBO_LORA_FILES = [
@@ -113,7 +137,7 @@ export function validateRecipeRegistry(recipes: readonly TelaRecipe[]) {
     ids.add(recipe.id);
     modelIds.add(recipe.modelId);
     if (!recipe.label.trim() || !recipe.checkpoint.trim()) throw new Error(`配方 ${recipe.id} 缺少名称或模型文件。`);
-    if (!recipe.loras.length) throw new Error(`配方 ${recipe.id} 至少需要一个明确声明的 LoRA。`);
+    if (!Array.isArray(recipe.loras)) throw new Error(`配方 ${recipe.id} 的 LoRA 列表无效。`);
     for (const lora of recipe.loras) {
       if (!lora.file.trim() || !Number.isFinite(lora.strength) || lora.strength <= 0) {
         throw new Error(`配方 ${recipe.id} 的 LoRA 声明无效。`);

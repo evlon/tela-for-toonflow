@@ -13,7 +13,7 @@ if (!RECIPE_REGISTRY_DATA || RECIPE_REGISTRY_DATA.schemaVersion !== 1 || !Array.
   process.exit(2);
 }
 const RECIPES = new Map(RECIPE_REGISTRY_DATA.recipes.map(recipe => [recipe.id, recipe]));
-const BRIDGE_VERSION = "0.7.0";
+const BRIDGE_VERSION = "0.8.0";
 const PROTOCOL_VERSION = 1;
 const FPS = 24;
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
@@ -141,6 +141,8 @@ function resolveTask(validated) {
   const recipe = validated.recipe;
   const dimensions = DIMENSIONS[validated.resolution]?.[validated.aspectRatio];
   if (!Array.isArray(dimensions)) throw taskError("当前桥版本缺少该清晰度与画幅的尺寸");
+  const checkpoint = [path.join(modelsDir, "diffusion_models", recipe.checkpoint), path.join(modelsDir, recipe.checkpoint)].find(file => fs.existsSync(file));
+  if (!checkpoint) throw taskError(`配方「${recipe.label}」所需的模型文件不存在：${recipe.checkpoint}。请先在 Tela 模型中心下载并校验该模型。`);
   const [width, height] = dimensions;
   return {
     width, height, frames: alignedFrameCount(validated.durationSeconds), frameRate: FPS,
@@ -261,8 +263,10 @@ function buildArgs(job) {
   const args = ["render", "--models", modelsDir, "--checkpoint", r.model,
     "--quant", `dit=${r.quant.dit}`, "--quant", `text=${r.quant.text}`, "--quant", `vae-video-dec=${r.quant.videoDecoder}`,
     "--spark", r.spark, "--preview", r.preview, "--vram-budget", r.vramBudget];
-  for (const lora of r.loras) args.push("--lora", `${lora.file}:${formatDecimal(lora.strength)}:${lora.apply}`);
-  args.push("--sampler", r.sampler, "--steps", String(r.steps), "--cfg", formatDecimal(r.cfg), "--shift", r.shift, "--knots", r.knots);
+  if (r.loras.length === 0) args.push("--lora", "none");
+  else for (const lora of r.loras) args.push("--lora", `${lora.file}:${formatDecimal(lora.strength)}:${lora.apply}`);
+  args.push("--sampler", r.sampler, "--steps", String(r.steps), "--cfg", formatDecimal(r.cfg), "--shift", r.shift);
+  if (r.knots) args.push("--knots", r.knots);
   for (const file of job.firstFrames) args.push("--first-frame", file);
   for (const file of job.lastFrames) args.push("--last-frame", file);
   for (const reference of job.refs) args.push("--ref", reference.size ? `${reference.file}:${reference.size}` : reference.file);

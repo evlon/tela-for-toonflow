@@ -1,6 +1,6 @@
 {
   "name": "telaModelCenter",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
   "type": "module",
   "description": "Toonflow canvas node for managing local Tela MiniMax H3 model weights."
