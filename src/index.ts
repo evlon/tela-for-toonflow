@@ -708,7 +708,7 @@ async function installProvider(config: ToolConfig, cwd: string) {
     loadError: after.meta.loadError ?? "",
     baseUrl,
     modelIds: recipeModelIds,
-    message: `Tela 供应商已安装到 Toonflow。视频节点可选择「MiniMax H3 Turbo8（带原生音频）」「MiniMax H3 Ref2VA Pika6」或独立可选的「MiniMax H3 Ref2VA Singularity V3」；首次使用前先启动 Tela 服务。${bridgeRestarted ? " 已自动重启正在运行的本地服务桥以加载新配方。" : ""}${bridgeRestartWarning ? ` 注意：${bridgeRestartWarning}` : ""}`,
+    message: `Tela 供应商已安装到 Toonflow。视频节点可选择「MiniMax H3 Turbo8（带原生音频）」「MiniMax H3 Ref2VA Pika6」，也可选独立底座 Singularity V3 或独立 4 步实验配方 AnyFlow2；首次使用前先启动 Tela 服务。${bridgeRestarted ? " 已自动重启正在运行的本地服务桥以加载新配方。" : ""}${bridgeRestartWarning ? ` 注意：${bridgeRestartWarning}` : ""}`,
   };
 }
 
@@ -998,7 +998,7 @@ async function collectStatus(config: ToolConfig, cwd: string) {
   result.modelCenter = await modelServiceOverview(config, cwd);
   if (result.ok) {
     issues.length = 0;
-    result.message = "Tela 服务已就绪，Toonflow 的 Tela 供应商也已安装。可以在视频节点选择 Turbo8、Ref2VA Pika6 或独立可选的 Singularity V3 并生成视频。";
+ result.message = "Tela 服务已就绪，Toonflow 的 Tela 供应商也已安装。可以在视频节点选择 Turbo8、Ref2VA Pika6，或独立可选的 Singularity V3、AnyFlow2 4步并生成视频。";
   }
   return result;
 }
@@ -1032,7 +1032,7 @@ async function controlModels(config: ToolConfig, cwd: string, params: any) {
     message = `已创建下载任务 ${changed.task.id}，后台会断点续传并校验 SHA-256。`;
   } else if (action === "missing") {
     changed = await modelRequest(port, "POST", "/api/downloads/missing", { source });
-    message = changed.started?.length ? `已为 ${changed.started.length} 个缺失的必需模型创建下载任务。` : "当前配置所需的模型已经齐全，没有新下载。可选文本编码器 INT8 与可选底座 Singularity V3 不会自动下载。";
+ message = changed.started?.length ? `已为 ${changed.started.length} 个缺失的必需模型创建下载任务。` : "当前配置所需的模型已经齐全，没有新下载。可选文本编码器 INT8、Singularity V3 与 AnyFlow2 LoRA 不会自动下载。";
   } else if (action === "pause" || action === "resume" || action === "cancel") {
     if (!params?.taskId) throw new Error(`action=${action} 需要 taskId；可先用 action=status 查看任务。`);
     changed = await modelRequest(port, "POST", `/api/downloads/${encodeURIComponent(params.taskId)}/${action}`, {});
@@ -1053,9 +1053,9 @@ function makeTools(config: ToolConfig, cwd: string) {
   return [
     toolDef("telaStatus", "检查 Tela 与 Toonflow 供应商", "检查本机 Tela 可执行文件、模型文件、FFmpeg、Tela 服务端口和 Toonflow 里 Tela 媒体供应商的安装/加载状态。只读，不启动服务也不改设置。先调用它决定下一步；ok=true 表示可以在 Toonflow 视频节点中用 Tela 生成。", empty, async () => collectStatus(config, cwd)),
 
-    toolDef("telaInstall", "安装/更新 Tela 供应商", "把内置的 Toonflow 媒体供应商（标签「本地 Tela · MiniMax H3（Turbo8 / Ref2VA / V3）」，模型 Turbo8、Ref2VA Pika6 与独立可选的 Singularity V3）校验后安装到 Toonflow。必需模型包括 FL2VA、Ref2VA Pika6 底座与 Pika LoRA 等；可选底座 Singularity V3 未下载时不阻塞旧模型安装。已安装时仅在源码变化时用 revision 安全更新；不会修改原有 ComfyUI 供应商。无需也不代表服务已启动。", empty, async () => installProvider(config, cwd)),
+ toolDef("telaInstall", "安装/更新 Tela 供应商", "把内置的 Toonflow 媒体供应商（标签「本地 Tela · MiniMax H3（Turbo8 / Ref2VA / V3）」，模型 Turbo8、Ref2VA Pika6 与独立可选的 Singularity V3、AnyFlow2 4步）校验后安装到 Toonflow。必需模型包括 FL2VA、Ref2VA Pika6 底座与 Pika LoRA 等；可选底座 Singularity V3 和可选 AnyFlow2 LoRA 未下载时不阻塞旧模型安装。已安装时仅在源码变化时用 revision 安全更新；不会修改原有 ComfyUI 供应商。无需也不代表服务已启动。", empty, async () => installProvider(config, cwd)),
 
-    toolDef("telaStart", "启动 Tela 服务", "启动本插件自带的本地兼容服务桥，仅监听 127.0.0.1 的配置端口，默认 18765。Tela v0.6.1 的 HTTP serve 在参考图请求上有内部锁错误，因此服务桥把每个视频任务交给官方 Tela CLI render 串行执行，不修改 Tela 安装。生成请求的 model 可在 FL2VA、Ref2VA Pika6 与独立可选的 Ref2VA Singularity V3 间切换；每个模型按配方设置 LoRA、采样器与时间步。V3 缺文件时只拒绝该请求，不影响旧模型启动；每个任务按需加载模型，首个任务可能多等数十秒。Ref2VA Pika6 可在参考图片之外接受 1 个 MP4 参考视频和/或 1 段参考音频（协议 v2）；只提供参考视频时保留原声，提供独立音频时生成新音轨。V3 仍只接受参考图片。服务在工具调用结束后继续运行；已在运行时直接返回现有状态。", empty, async () => startTela(config, cwd)),
+ toolDef("telaStart", "启动 Tela 服务", "启动本插件自带的本地兼容服务桥，仅监听 127.0.0.1 的配置端口，默认 18765。Tela v0.6.1 的 HTTP serve 在参考图请求上有内部锁错误，因此服务桥把每个视频任务交给官方 Tela CLI render 串行执行，不修改 Tela 安装。生成请求的 model 可在 FL2VA、Ref2VA Pika6 与独立可选的 Ref2VA Singularity V3、AnyFlow2 4步间切换；每个模型按配方设置 LoRA、采样器与时间步。可选模型缺文件时只拒绝该请求，不影响旧模型启动；每个任务按需加载模型，首个任务可能多等数十秒。Ref2VA Pika6 可在参考图片之外接受 1 个 MP4 参考视频和/或 1 段参考音频（协议 v2）；只提供参考视频时保留原声，提供独立音频时生成新音轨。V3 与 AnyFlow2 4步当前只接受参考图片；AnyFlow2 实验配方仅开放已实测的 480p、16:9、4 秒，其他参数会被拒绝。服务在工具调用结束后继续运行；已在运行时直接返回现有状态。", empty, async () => startTela(config, cwd)),
 
     toolDef("telaStop", "停止本插件启动的 Tela 服务", "只停止由本插件通过 telaStart 启动并记录在 ~/.telaForToonflow/server.json 里的本地服务桥及其当前 Tela CLI 任务；不会结束其他程序或其他 Tela 实例。停止服务不会卸载 Toonflow 里的 Tela 供应商。", empty, async () => stopTela()),
 
@@ -1069,9 +1069,9 @@ function makeTools(config: ToolConfig, cwd: string) {
 
     toolDef("telaModels", "Tela 模型中心：补模型与看下载", "管理独立的 Tela 模型中心后台（默认 http://127.0.0.1:18766，仅本机监听）。画布中的「Tela 模型中心」节点是它的图形界面，可查看全部模型、进度、用按钮下载、暂停、续传和校验文件；工具侧 action=status 只读查看，action=start 启动（节点界面也需要后台运行），action=stop 停止并保留下载断点，action=missing 按当前插件配置一键补齐全部缺失必需模型，action=download 需 itemId 并可选 source=modelscope|hfmirror，action=pause/resume/cancel 需 taskId，action=verify 需 itemId 校验已安装文件的 SHA-256。下载后台不因对话结束而停止；可选择 ModelScope 或 HF-Mirror，文件写入 .part，完成后校验 SHA-256 再转正。下载会占满磁盘和网络，开始前确认模型根目录及剩余空间；不要自动重下已经完整的模型。", zSchema(z.object({
       action: z.enum(["status", "start", "stop", "missing", "download", "pause", "resume", "cancel", "verify"]).default("status").describe("操作：status/start/stop 管理服务；missing/download/pause/resume/cancel/verify 管理模型和下载任务。"),
-      itemId: z.string().max(100).optional().describe("模型 id：fl2vInt8、ref2vInt8、singularityV3Int8、textNvfp4、textInt8、videoVae、audioVae、turbo8Fl2v、pikaRef2v。download/verify 时必填。"),
+ itemId: z.string().max(100).optional().describe("模型 id：fl2vInt8、ref2vInt8、singularityV3Int8、textNvfp4、textInt8、videoVae、audioVae、turbo8Fl2v、pikaRef2v、anyflow2Ref2v。download/verify 时必填。"),
       taskId: z.string().max(160).optional().describe("下载任务 id，例如 download-ref2vInt8；pause/resume/cancel 时必填。"),
-      source: z.enum(["modelscope", "hfmirror"]).optional().describe("下载源；不填时使用该模型支持的首个来源。Singularity V3 只支持 hfmirror（hf-mirror.com）。"),
+ source: z.enum(["modelscope", "hfmirror"]).optional().describe("下载源；不填时使用该模型支持的首个来源。Singularity V3 与 AnyFlow2 当前只支持 hfmirror（hf-mirror.com）。"),
     })), async (params) => controlModels(config, cwd, params)),
   ];
 }

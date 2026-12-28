@@ -129,6 +129,33 @@ export const TELA_RECIPES: readonly TelaRecipe[] = [
     maxReferenceImages: 16,
     referenceSize: "0.92mp",
   },
+  {
+    schemaVersion: 1,
+    id: "ref2va-anyflow2-4step",
+    modelId: "h3Ref2vaAnyFlow2Step4",
+    label: "MiniMax H3 Ref2VA AnyFlow2 4步（参考主体 · 原生音频）",
+    description: "Ref2VA INT8 + AnyFlow2 4步 LoRA；仅开放已实测的 480p、16:9、4 秒与参考图片输入。Euler 4 步，CFG 1。",
+    verification: "verified",
+    optional: true,
+    reference: true,
+    modes: [["imageReference:16"]],
+    checkpoint: "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+    loras: [{
+      file: "anyflow2_h3_ref2va_33b_4step_bf16.safetensors",
+      strength: 1,
+      apply: "fold",
+    }],
+    sampler: "euler",
+    steps: 4,
+    cfg: 1,
+    shift: "12/3",
+    audio: "generate",
+    durations: [4],
+    resolutions: ["480p"],
+    ratios: ["16:9"],
+    maxReferenceImages: 16,
+    referenceSize: "0.92mp",
+  },
 ];
 
 export const FL2V_TURBO_LORA_FILES = [

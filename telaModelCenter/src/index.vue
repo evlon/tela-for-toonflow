@@ -219,7 +219,7 @@ const groupedModels = computed(() => {
   return [
     { id: "all", label: "全部", items: items.filter((item) => item.required) },
     { id: "fl2va", label: "FL2VA", items: items.filter((item) => ["fl2vInt8", "turbo8Fl2v"].includes(item.id)) },
-    { id: "ref2va", label: "Ref2VA", items: items.filter((item) => ["ref2vInt8", "pikaRef2v", "singularityV3Int8"].includes(item.id)) },
+    { id: "ref2va", label: "Ref2VA", items: items.filter((item) => ["ref2vInt8", "pikaRef2v", "anyflow2Ref2v", "singularityV3Int8"].includes(item.id)) },
     { id: "text", label: "文本", items: items.filter((item) => item.id === "textNvfp4") },
     { id: "optional", label: "可选", items: items.filter((item) => !item.required) },
   ];
@@ -233,7 +233,7 @@ const recipesReady = computed(() => requiredRecipes.value.filter((recipe) => rec
 const optionalRecipesReady = computed(() => recipes.value.filter((recipe) => recipe.optional && recipe.ready).length);
 const recipeSummaryReady = computed(() => requiredRecipes.value.length > 0 && recipesReady.value === requiredRecipes.value.length);
 const recipeSummaryText = computed(() => requiredRecipes.value.length
-  ? `${recipesReady.value} / ${requiredRecipes.value.length} 必需配方就绪 · ${requiredInstalled.value} / ${requiredTotal.value} 必需模型已安装${optionalRecipesReady.value ? ` · ${optionalRecipesReady.value} 个独立可选底座就绪` : ""}`
+  ? `${recipesReady.value} / ${requiredRecipes.value.length} 必需配方就绪 · ${requiredInstalled.value} / ${requiredTotal.value} 必需模型已安装${optionalRecipesReady.value ? ` · ${optionalRecipesReady.value} 个可选配方就绪` : ""}`
   : `${requiredInstalled.value} / ${requiredTotal.value} 必需模型已安装`);
 const diskTitle = computed(() => status.value?.modelsDir ? `模型目录：${status.value.modelsDir}` : "");
 

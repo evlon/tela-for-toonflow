@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.0-dev.8 — 2026-12-29
+
+- Correct the embedded model service version to 1.2.1 so the running service, model-center compatibility check and recipe readiness report agree. The AnyFlow2 recipe, provider model IDs and wire protocol are unchanged from dev.7.
+- If the model-center bridge cannot be launched by relay, show the local path and keep local model readiness working instead of silently opening an external browser. Real model-center generation uses the installed Toonflow workspace node.
+
+## 1.5.0-dev.7 — 2026-12-29
+
+- Add the experimental, independently optional `ref2va-anyflow2-4step` recipe and provider model `h3Ref2vaAnyFlow2Step4`. It folds the AnyFlow2 Ref2VA 33B four-step LoRA at strength 1.0 into the existing INT8 Ref2VA base and samples with Euler, CFG 1.0, four steps and shift 12/3. The provider keeps its existing default models and protocol v2. Only 480p, 16:9, four seconds and image references are declared for this recipe.
+- Add `anyflow2Ref2v` to model service 1.2.1 as a separate optional dependency available from HF-Mirror. Model-center node v1.0.6 lists it without counting it as a missing required model. A missing LoRA blocks only this experimental recipe.
+- Verify the `anyflow2_h3_ref2va_33b_4step_bf16.safetensors` download by full-file SHA-256, then run it from a real Toonflow video node through the installed provider, bridge 0.9.0 and official Tela CLI. A two-image, four-second 480p 16:9 request completed in 44.955 seconds of bridge task time, with whole-GPU memory rising from 1154 to 14744 MiB at sampling. The resulting 864×480 H.264 / AAC 32 kHz stereo MP4 has 107 frames, lasts 4.458 seconds and is 921996 bytes. See `docs/verification.md` and `docs/recipe-registry.md` for hashes, sampled frames and limits.
+- No same-seed Pika6 comparison, resolution or duration sweep, or general speedup claim is made. The sampled Toonflow clip was inspected across 16 frames and native-pixel face, hand and prop crops; its audio was measured and has a single short tactile transient amid quiet ambience. It is an optional experimental recipe, not a new default.
+
 ## Tela Studio 0.1.8 — 2026-12-29
 
 - Add the independent Toonflow-native canvas node **Tela 成片**. It arranges already finished videos on one main track, trims selected clips, keeps or mutes each clip's original audio, mixes at most one independent audio track, and exports a new H.264 / AAC MP4 through Toonflow's own FFmpeg bridge. It does not start Tela, dispatch generation or manage model weights.

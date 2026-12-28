@@ -9,8 +9,11 @@
 | `fl2va-turbo8` | 文字、首帧、尾帧 | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | FL2V Turbo 8-step，权重强度 1.0，`fold` | Euler，8 步，CFG 1.0，shift 6/3 |
 | `ref2va-pika6` | 1–16 张参考图片；可选各最多 1 个 MP4 参考视频与 1 段独立参考音频 | `minimax_h3_ref2va_pruned_int8_convrot.safetensors` | Pika flex Ref2VA，权重强度 1.0，`fold` | LCM，6 步，CFG 1.0，shift 12/3 |
 | `ref2va-singularity-v3` | 1–16 张参考图片 | `Minimax-h3_Singularity_ref2va_v3_pruned_int8.safetensors` | 无，原生底座不加载 LoRA | Euler，25 步，CFG 1.0，shift 6/3；使用 Tela 默认时间步，不传 knots |
+| `ref2va-anyflow2-4step` | 1–16 张参考图片；当前只开放 480p、16:9、4 秒 | Ref2VA INT8 `minimax_h3_ref2va_pruned_int8_convrot.safetensors` | AnyFlow2 Ref2VA 33B 4-step LoRA，权重强度 1.0，`fold` | Euler，4 步，CFG 1.0，shift 12/3 |
 
-三条配方固定生成原生音频。时长、清晰度和画幅范围沿用 1.4.2：4–15 秒、480p/768p、五种画幅。参考图片的尺寸档与最大张数也由配方声明。`ref2va-singularity-v3` 标记为 `optional: true`，是独立可选底座：它可以单独下载或在 V3 未装时显示「可选未下载」，不计入必需模型，也不阻塞旧配方。它在供应商中的模型 ID 是 `h3Ref2vaSingularityV3`；Pika6 是 `h3Ref2vaPika6`。
+四条配方固定生成原生音频。Turbo8、Pika6 与 V3 的时长、清晰度和画幅范围沿用 1.4.2：4–15 秒、480p/768p、五种画幅；AnyFlow2 是实验性可选配方，仅声明已经真机验收的 4 秒、480p、16:9 和参考图片，其他时长、分辨率、画幅或媒体类别会被桥拒绝。参考图片的尺寸档与最大张数也由配方声明。`ref2va-singularity-v3` 与 `ref2va-anyflow2-4step` 标记为 `optional: true`，不计入必需模型：各自依赖未安装时可选条目显示未就绪，不阻塞旧配方。供应商中 V3 的模型 ID 是 `h3Ref2vaSingularityV3`，AnyFlow2 是 `h3Ref2vaAnyFlow2Step4`，Pika6 是 `h3Ref2vaPika6`。
+
+AnyFlow2 以 Ref2VA INT8 为底座，通过 `fold` 加载 `anyflow2_h3_ref2va_33b_4step_bf16.safetensors`，不替换默认 Pika6，也不改变 Pika6 的 LCM 六步或 V3 的 Euler 25 步调度。配方文件、来源与 SHA-256 见工具内模型目录；1.5.0-dev.7 实测下载、整文件校验和一条 Toonflow 端到端样片，未宣称与 Pika6 同种子的速度或质量对比。
 
 ### Pika6 的参考媒体
 
