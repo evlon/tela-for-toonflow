@@ -4,7 +4,7 @@
 
 > 非官方社区适配。把本机的 [Tela](https://github.com/sfumato-ai/tela) 推理引擎接入 [Toonflow](https://github.com/Toonflow/Toonflow)，提供带原生音频的 MiniMax H3 FL2VA 与 Ref2VA 视频供应商、本地服务管理和模型下载面板，以及把已完成素材排成新成片的原生节点「Tela 成片」。Ref2VA Pika6 支持参考图片、参考视频与独立音频参考输入；另有可选的 AnyFlow2 四步蒸馏 LoRA 配方。插件代码以 MIT 许可开源；Tela、Toonflow、MiniMax H3 及其权重不包含在本仓库中。
 
-English overview: **Tela for Toonflow** is a community tool plugin plus canvas nodes that let Toonflow use a locally installed Tela engine for FL2VA and Ref2VA video generation with audio. Ref2VA Pika6 accepts reference images plus optional video and audio references; Singularity V3 accepts reference images only. An optional experimental Ref2VA recipe folds the AnyFlow2 LoRA into the INT8 base for four-step sampling. The optional Tela Studio node arranges finished clips on one timeline with trim, per-clip audio, independent audio and version-safe snapshots, then exports an MP4. It does not generate media. The generation path requires a separate Tela installation, model weights, and FFmpeg. The documentation below is in Chinese.
+English overview: **Tela for Toonflow** is a community tool plugin plus canvas nodes that let Toonflow use a locally installed Tela engine for FL2VA and Ref2VA video generation with audio. Ref2VA Pika6 accepts reference images plus optional video and audio references; Singularity V3 accepts reference images only. An optional experimental Ref2VA recipe folds the AnyFlow2 LoRA into the INT8 base for four-step sampling. The optional Tela Studio node arranges finished clips on one timeline with trim, per-clip audio, independent audio and version-safe snapshots, then exports a whole film or episode files. Its optional AI assistant uses a Toonflow-configured model to read the canvas and propose selections; nothing is collected until the user accepts. Studio does not generate media. The generation path requires a separate Tela installation, model weights, and FFmpeg. The documentation below is in Chinese.
 
 把本机的 [Tela](https://github.com/sfumato-ai/tela) 视频推理引擎接成 Toonflow 的本地媒体供应商。装上这个工具插件后，Toonflow 的 Agent 可以安装供应商、启动或停止 Tela 服务并检查状态；画布里的视频节点随即可以选到 **本地 Tela · MiniMax H3（Turbo8 / Ref2VA / Singularity V3 / AnyFlow2）**。
 
@@ -15,7 +15,7 @@ English overview: **Tela for Toonflow** is a community tool plugin plus canvas n
 - **服务管理：** `telaStart` 在后台启动本插件自带的本地兼容桥；桥把每个任务交给官方 `tela render` CLI 串行执行。`telaStop` 只停自己启动的桥及其当前任务，`telaStatus` 检查 Tela、模型、FFmpeg、端口、已有供应商和服务状态，`telaLogs` 读服务日志，`telaUninstall` 只卸载本插件添加的供应商文件。
 - **模型下载与管理：** `telaModels` 统一负责查询模型目录与下载任务、按当前配置补齐缺失模型、下载/暂停/继续/取消以及校验文件；`action=start` 单独启动模型中心后台。模型下载默认来自 ModelScope，也可以明确选择 HF-Mirror；Singularity V3 只从 HF-Mirror 下载。状态结果同时按配方列出所需底座、LoRA、文本编码器与 VAE 是否齐备并通过校验，不把“文件在磁盘上”当成“配方就绪”。
 - **配套画布节点：** 仓库里的 `telaModelCenter.umd.js` 是可选安装的独立节点插件。装上后，在 Toonflow 画布添加「Tela 模型中心」，即可先查看四条配方是否就绪、缺什么或待校验，再查看单个模型的占用空间、下载进度，并用按钮下载、暂停、继续、取消或校验文件。
-- **配套成片节点：** 仓库里的 `telaStudio/` 是另一个可选安装的原生节点插件。它在 Toonflow 当前工作区内编排已经完成的视频和音频，支持主视频轨片段排序与裁剪、逐段原声或静音、一条独立音轨、冻结源版本，并导出 H.264 / AAC 的 MP4。它不调用 Tela，也不生成素材。
+- **配套成片节点：** 仓库里的 `telaStudio/` 是另一个可选安装的原生节点插件。它在 Toonflow 当前工作区内编排已经完成的视频和音频，支持主视频轨片段排序与裁剪、逐段原声或静音、一条独立音轨、冻结源版本，并导出整片或按目标时长分集的 H.264 / AAC MP4。AI 助手只读取画布快照并提出结构化的选片建议，只有用户确认后才采集；它不直接改动工程。Studio 不调用 Tela，也不生成素材。
 
 | 供应商里的模型 | 做什么 | 输入 |
 | --- | --- | --- |
@@ -184,12 +184,15 @@ Pika6 的完整输入是至少 1 张、最多 16 张参考图片，另可接 1 �
 
 1. 点击「工作区素材」选取已有成片。节点也提供了「上游成片」与「独立音频」输入端口；本次实机验收使用工作区素材入口，没有把画布连线输入列为通过项。
 2. 在右侧设置所选片段的入点、出点、原声或静音；用「← 提前」「延后 →」移动片段。界面也实现了裁剪把手和卡片拖放；本次实机验收实际使用的是按钮路径，没有把鼠标拖动列为通过项。
-3. 播放预览检查裁剪结果，再点「导出这份成片 →」。每次导出保存为 `assets/<节点目录>/studio/film-<导出ID>.mp4`，最近一次成功导出通过节点的「Tela 成片」输出交给下游。
+3. 播放预览检查裁剪结果，再点「导出整片」。每次整片导出保存为 `assets/<节点目录>/studio/film-<导出ID>.mp4`，最近一次成功导出通过节点的「Tela 成片」输出交给下游。也可以填写每集目标秒数，再点「分集导出」生成 `episode-01-<导出ID>.mp4` 等文件；分集只在片段边界切开，不更新视频输出端口。
 4. 首次加入的素材会冻结工作区内的快照。上游源文件或工作区素材变化后，点「检查更新」才会提示；「保留旧版」继续使用当前快照，「确认替换新版」切换到这个片段的新快照。旧快照保留在工程记录和磁盘里，不会因确认新版而被原地覆盖。
+5. 需要 AI 帮忙挑片时，打开「✦ AI 助手」，选好宿主已配置的模型再提交需求。读画布和整理提案可能需要等待；模型额度不足或网络失败会显示在对话里。提案列出要采集的来源，点「采纳并采集」后才入库，随后仍可手工调整；「撤销到采纳前」可以撤回这一次采集。
 
 ### 已验证范围
 
 2026-12-29 在 Windows 11、Toonflow 桌面端和隔离工作区内实测：从真实画布节点装入两段已完成视频，保留第一段原声并裁切 0.6 秒，加入 5.18 秒独立环境音，导出 864×480、24 fps、容器时长 9.434 秒的 MP4。解码画面与冻结源的裁切对齐；解码音频与前 AAC 混音参考的相关系数为 0.999763。实测也覆盖源变化后保留旧版、确认替换、切回旧源，以及同输入重复导出的字节一致。后续 0.1.9 至 0.1.12 修复了实测发现的跨片段预览停留、原始 FFmpeg 错误外露和新导出残留旧提示；安装后的节点已真机验证正常跨段播放、坏输入与损坏或丢失冻结源的失败提示、取消导出无半成品、恢复后重导出，以及 95.367 秒三条片段成功出片。最终 0.1.12 的 5.367 秒成片逐帧匹配冻结源裁剪，AAC 与编码前混音相关 0.999568。测量方法、逐项证据和未测范围以[验证记录](docs/verification.md)为准。最初发布的节点只编排一根主视频轨、最多一条独立音频；没有多轨编辑器、字幕、转场或动画关键帧，详见 [Tela 成片说明](telaStudio/readme.md)。
+
+0.1.18 又实测了 AI 助手与分集导出。自定义网关模型读取真实画布，只提出一段尚未采集的独立音频，外加每集 30 秒的建议。采纳前三个已有片段未变；采纳后新增 5.184 秒冻结音轨。四集导出视频分别为 720、720、720、246 帧，画面总量 2406 帧与整片一致。第一集保留片段原声并混入独立音轨；独立音轨自然结束后，后三集保留完整原声，且与同一次修正后的无独立音轨基线逐字节一致。这个测试还发现并修复了短音轨送入后续空分集时会截短原声的问题，并在导出记录和顶部提示中逐集标明实际声音。刷新后模型选择和工程仍在。0.1.19 补正中文视频/音频输出类型的识别，并重新构建安装；未改变测试所用的英文类型或导出行为。未验证其他 AI 供应商、视频选片提案或联网中断，详见[验证记录](docs/verification.md)。
 
 ## 任务协议与运行清单
 

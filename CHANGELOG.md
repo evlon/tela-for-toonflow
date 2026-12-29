@@ -1,5 +1,17 @@
 # Changelog
 
+## Tela Studio 0.1.19 — 2026-12-29
+
+- Correct localized canvas output type recognition: a Chinese video label is recognized as video and Chinese audio labels are recognized as audio. English `VIDEO`/`AUDIO` types and file-extension inference were already used by the tested provider nodes. This is a follow-up to the installed 0.1.18 build below; no layout or export behavior changed.
+
+## Tela Studio 0.1.18 — 2026-12-29
+
+- Add an optional AI assistant to the native Studio node. It reads the current canvas snapshot and workspace material metadata through Toonflow's host-configured AI provider, then returns a structured collection proposal. The proposal can add selected finished videos and a separate audio bed; nothing is collected, reordered or exported until the user accepts it. The chosen provider/model is remembered across refreshes. The node bundles no AI model or key.
+- Add episode export beside whole-film export. A target episode length splits only at clip boundaries, never inside a clip. Preview and export use the same ordered clips, and fractional cuts include the containing video frame without dropping it from both neighbouring episodes.
+- Fix independent audio at episode boundaries. A short track that has naturally ended is no longer fed as an empty slice into the next episode's mix. That episode keeps its complete original clip audio instead of ending early. Export records now describe the audio actually active in each episode rather than repeating the global settings.
+- Make the top export status use the sound description stored with the latest export, matching its record. Changing the timeline or mixing settings therefore cannot relabel an existing file.
+- Verified in the installed Toonflow desktop node on Windows 11 with an isolated workspace. The custom gateway provider `cmcc-ict::deepseek-v4.1-flash` read the real canvas, returned an audio-only proposal, was accepted and persisted. The UI exported four MP4 files with 720/720/720/246 video frames. The first episode included the 5.184-second independent track; the other three episodes were byte-identical to the same no-independent-audio baseline and retained full 30/30/10.234-second audio. Model selection, project and export history survived a refresh. See `docs/verification.md` for measurements and limits.
+
 ## Tela Studio 0.1.12 — 2026-12-29
 
 - Fix normal full-timeline preview stopping at the boundary between two clips. The next animation frame is now scheduled before the switch guard, so playback reaches the last clip and stops at the end on its own. This and the following hardening changes are in the same standalone Studio node; the issue was found during real interaction testing, not inferred from a static read.

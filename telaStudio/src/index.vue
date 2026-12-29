@@ -28,12 +28,18 @@
 
       <section class="toolbar">
         <div class="toolGroup">
-          <button class="btn btnAccent" :disabled="busy === 'import' || exporting" @click="toggleMaterials">
-            <span class="btnPlus">＋</span>{{ showMaterials ? '收起素材' : '工作区素材' }}
+          <button class="btn" :class="{ btnOn: showMaterials && sourceTab === 'canvas' }" :aria-pressed="showMaterials && sourceTab === 'canvas'" :disabled="exporting || episodeState.running" @click="toggleCanvasPanel">
+            <span class="toolGlyph">▦</span>画布节点<span v-if="canvasVideoCandidates.length" class="countBadge countMuted">{{ canvasVideoCandidates.length }}</span>
+          </button>
+          <button class="btn" :class="{ btnOn: showMaterials && sourceTab === 'workspace' }" :aria-pressed="showMaterials && sourceTab === 'workspace'" :disabled="busy === 'import' || exporting" @click="toggleMaterials">
+            <span class="btnPlus">＋</span>工作区素材
           </button>
           <button class="btn" :disabled="checkingUpdates || busy === 'import' || exporting" @click="checkUpdates">
             {{ checkingUpdates ? '检查中…' : '检查更新' }}
             <span v-if="pendingOffers.length" class="countBadge">{{ pendingOffers.length }}</span>
+          </button>
+          <button class="btn btnAi" :class="{ btnOn: showAi }" :aria-pressed="showAi" :disabled="exporting || episodeState.running" @click="toggleAiPanel">
+            <span class="aiSpark">✦</span>{{ showAi ? '收起 AI' : 'AI 助手' }}
           </button>
         </div>
         <div class="transport">
@@ -65,43 +71,256 @@
       </div>
 
       <div v-if="showMaterials" class="materialPanel">
-        <div class="materialHeader">
-          <div>
-            <span class="eyebrow">WORKSPACE LIBRARY</span>
-            <h3>工作区里的素材</h3>
+        <div class="sourceTop">
+          <div class="sourceTabs" role="tablist" aria-label="素材来源">
+            <button role="tab" :aria-selected="sourceTab === 'canvas'" :class="{ active: sourceTab === 'canvas' }" @click="switchSourceTab('canvas')">
+              <span class="tabGlyph">▦</span>画布输出<em>{{ canvasVideoCandidates.length }}</em>
+            </button>
+            <button role="tab" :aria-selected="sourceTab === 'workspace'" :class="{ active: sourceTab === 'workspace' }" @click="switchSourceTab('workspace')">
+              <span class="btnPlus">＋</span>工作区素材<em>{{ materials.length }}</em>
+            </button>
           </div>
-          <div class="materialHeaderActions">
-            <span v-if="scanning" class="scanNote">正在查看工作区…</span>
-            <button class="btn btnSmall" @click="scanMaterials">刷新</button>
-            <button class="iconButton" aria-label="关闭素材面板" @click="showMaterials = false">×</button>
+          <button class="iconButton" aria-label="关闭素材面板" @click="showMaterials = false">×</button>
+        </div>
+
+        <template v-if="sourceTab === 'canvas'">
+          <div class="canvasTopline">
+            <div class="canvasIntro">
+              <span class="eyebrow">LIVE CANVAS · {{ canvas.nodesTotal }} NODES</span>
+              <small v-if="canvasScanning">正在读取实时画布…</small>
+              <small v-else-if="!canvasVideoCandidates.length && !canvasAudioCandidates.length">没有读到已完成的上游视频或音频输出。生成完成后重新扫描即可。</small>
+              <small v-else>发现 {{ canvasVideoCandidates.length }} 条视频{{ canvasAudioCandidates.length ? `、${canvasAudioCandidates.length} 条音频` : '' }}；不连到本节点也能采集，采集时冻结当前输出版本。</small>
+            </div>
+            <div class="canvasTools">
+              <button class="btn btnTiny" :disabled="!selectableCanvasVideos.length || canvasImporting || exporting" @click="toggleAllCanvasCandidates(!allCanvasSelected)">{{ allCanvasSelected ? '取消全选' : '全选视频' }}</button>
+              <button class="btn btnTiny" :disabled="canvasScanning || canvasImporting || exporting" @click="scanCanvas(true)">{{ canvasScanning ? '扫描中…' : '刷新画布' }}</button>
+              <button class="btn btnTiny btnAccent" :disabled="canvasScanning || canvasImporting || exporting || !selectedCanvasCount" @click="importSelectedCanvas">{{ canvasImporting ? '正在冻结…' : `采集所选${selectedCanvasCount ? ` (${selectedCanvasCount})` : ''}` }}</button>
+            </div>
           </div>
-        </div>
-        <div v-if="!materials.length && !scanning" class="materialEmpty">
-          没有找到可直接编排的视频或音频。把成片放进工作区，或把上游视频节点连到「上游成片」输入。
-        </div>
-        <div v-else class="materialScroll">
-          <div v-if="videoMaterials.length" class="materialGroup">
-            <span class="materialGroupTitle">视频 · 作为独立片段从 00:00 剪辑</span>
-            <div class="materialGrid">
-              <div v-for="material in videoMaterials" :key="material.path" class="materialItem">
-                <div class="materialType">▶</div>
-                <div class="materialName" :title="material.path">{{ material.name }}</div>
-                <button class="btn btnTiny" :disabled="!project.clips.length && !allowFirstVideo || busy === 'import' || exporting" @click="addVideoMaterial(material)">加入片段</button>
+
+          <div v-if="canvasScanning && !canvas.candidates.length" class="materialEmpty">正在查看画布上已经完成的输出…</div>
+          <div v-else-if="!canvasVideoCandidates.length && !canvasAudioCandidates.length" class="materialEmpty">
+            <strong>画布上暂时没有可采集的成品。</strong>
+            <span>先在 Toonflow 里把画面或声音生成出来，再回到这里刷新；Tela Studio 不会替你调用生成模型。</span>
+          </div>
+          <div v-else class="canvasBody">
+            <div v-if="canvasPreviewCandidate" class="canvasPreview">
+              <div class="canvasPreviewScreen">
+                <video v-if="canvasPreviewCandidate.kind === 'video' && canvasPreviewUrl" :src="canvasPreviewUrl" muted playsinline preload="metadata"></video>
+                <span v-else-if="canvasPreviewUrl" class="canvasAudioGlyph">♫</span>
+                <span v-else class="scanNote">读取预览…</span>
+              </div>
+              <div class="canvasPreviewCopy">
+                <span class="eyebrow">预览 · {{ canvasPreviewCandidate.nodeType }}</span>
+                <strong :title="canvasPreviewCandidate.label">{{ canvasPreviewCandidate.label }}</strong>
+                <small v-if="canvasPreviewCandidate.nodeSummary" :title="canvasPreviewCandidate.nodeSummary">{{ canvasPreviewCandidate.nodeSummary }}</small>
+              </div>
+              <audio v-if="canvasPreviewCandidate.kind === 'audio' && canvasPreviewUrl" :src="canvasPreviewUrl" controls></audio>
+              <button class="iconButton" aria-label="关闭素材预览" @click="closeCanvasPreview">×</button>
+            </div>
+
+            <div class="canvasColumns" :class="{ hasAudio: canvasAudioCandidates.length }">
+              <section class="canvasColumn">
+                <header><span><b>▶</b> 视频输出</span><em>{{ canvasVideoCandidates.length }}</em></header>
+                <div v-if="!canvasVideoCandidates.length" class="canvasColumnEmpty">画布上没有视频输出。</div>
+                <div v-else class="canvasScroll">
+                  <article v-for="candidate in canvasVideoCandidates" :key="candidate.id" class="canvasCandidate" :class="{ checked: selectedSources[candidate.id] && !existingCanvasSourceKeys.has(candidate.id), existing: existingCanvasSourceKeys.has(candidate.id), previewing: canvasPreviewId === candidate.id }">
+                    <label>
+                      <input type="checkbox" :checked="Boolean(selectedSources[candidate.id]) && !existingCanvasSourceKeys.has(candidate.id)" :disabled="existingCanvasSourceKeys.has(candidate.id) || canvasImporting || exporting" @change="onCanvasCandidateChange(candidate, $event)">
+                      <span class="canvasGlyph">▶</span>
+                      <span class="canvasCopy">
+                        <strong :title="candidate.label">{{ candidate.label }}</strong>
+                        <small :title="candidate.fileName">{{ candidate.nodeType }} · {{ candidate.outputKey }}{{ candidate.nodeSummary ? ` · ${candidate.nodeSummary}` : '' }}</small>
+                      </span>
+                    </label>
+                    <button class="canvasPeek" :disabled="canvasImporting" @click="previewCanvasCandidate(candidate)">{{ canvasPreviewId === candidate.id ? '查看中' : '预览' }}</button>
+                    <span v-if="existingCanvasSourceKeys.has(candidate.id)" class="canvasUsed">已在工程</span>
+                  </article>
+                </div>
+              </section>
+
+              <section v-if="canvasAudioCandidates.length" class="canvasColumn canvasColumnAudio">
+                <header><span><b>♫</b> 音频输出 · 单选作独立音轨</span><em>{{ canvasAudioCandidates.length }}</em></header>
+                <div class="canvasScroll">
+                  <article v-for="candidate in canvasAudioCandidates" :key="candidate.id" class="canvasCandidate" :class="{ checked: selectedSources[candidate.id] && !existingCanvasSourceKeys.has(candidate.id), existing: existingCanvasSourceKeys.has(candidate.id), previewing: canvasPreviewId === candidate.id }">
+                    <label>
+                      <input type="checkbox" :checked="Boolean(selectedSources[candidate.id]) && !existingCanvasSourceKeys.has(candidate.id)" :disabled="existingCanvasSourceKeys.has(candidate.id) || canvasImporting || exporting" @change="onCanvasCandidateChange(candidate, $event)">
+                      <span class="canvasGlyph audio">♫</span>
+                      <span class="canvasCopy">
+                        <strong :title="candidate.label">{{ candidate.label }}</strong>
+                        <small :title="candidate.fileName">{{ candidate.nodeType }} · {{ candidate.fileName }}</small>
+                      </span>
+                    </label>
+                    <button class="canvasPeek" :disabled="canvasImporting" @click="previewCanvasCandidate(candidate)">{{ canvasPreviewId === candidate.id ? '查看中' : '预览' }}</button>
+                    <span v-if="existingCanvasSourceKeys.has(candidate.id)" class="canvasUsed">已在工程</span>
+                  </article>
+                </div>
+              </section>
+            </div>
+          </div>
+        </template>
+
+        <template v-else>
+          <div class="materialHeader">
+            <div>
+              <span class="eyebrow">WORKSPACE LIBRARY</span>
+              <h3>工作区里的素材</h3>
+            </div>
+            <div class="materialHeaderActions">
+              <span v-if="scanning" class="scanNote">正在查看工作区…</span>
+              <button class="btn btnSmall" @click="scanMaterials">刷新</button>
+            </div>
+          </div>
+          <div v-if="!materials.length && !scanning" class="materialEmpty">
+            <strong>工作区里还没有找到可直接编排的视频或音频。</strong>
+            <span>把成片放进工作区，或切换到「画布输出」直接采集已经完成的上游节点。</span>
+          </div>
+          <div v-else class="materialScroll">
+            <div v-if="videoMaterials.length" class="materialGroup">
+              <span class="materialGroupTitle">视频 · 作为独立片段从 00:00 剪辑</span>
+              <div class="materialGrid">
+                <div v-for="material in videoMaterials" :key="material.path" class="materialItem">
+                  <div class="materialType">▶</div>
+                  <div class="materialName" :title="material.path">{{ material.name }}</div>
+                  <button class="btn btnTiny" :disabled="!project.clips.length && !allowFirstVideo || busy === 'import' || exporting" @click="addVideoMaterial(material)">加入片段</button>
+                </div>
+              </div>
+            </div>
+            <div v-if="audioMaterials.length" class="materialGroup">
+              <span class="materialGroupTitle">音频 · 作为独立音轨覆盖整片</span>
+              <div class="materialGrid">
+                <div v-for="material in audioMaterials" :key="material.path" class="materialItem materialItemAudio">
+                  <div class="materialType materialTypeAudio">♫</div>
+                  <div class="materialName" :title="material.path">{{ material.name }}</div>
+                  <button class="btn btnTiny" :disabled="!project.clips.length || busy === 'import' || exporting" @click="setIndependentAudioFromMaterial(material)">设为音轨</button>
+                </div>
               </div>
             </div>
           </div>
-          <div v-if="audioMaterials.length" class="materialGroup">
-            <span class="materialGroupTitle">音频 · 作为独立音轨覆盖整片</span>
-            <div class="materialGrid">
-              <div v-for="material in audioMaterials" :key="material.path" class="materialItem materialItemAudio">
-                <div class="materialType materialTypeAudio">♫</div>
-                <div class="materialName" :title="material.path">{{ material.name }}</div>
-                <button class="btn btnTiny" :disabled="!project.clips.length || busy === 'import' || exporting" @click="setIndependentAudioFromMaterial(material)">设为音轨</button>
-              </div>
-            </div>
-          </div>
-        </div>
+        </template>
       </div>
+
+      <section v-if="showAi" class="aiPanel" aria-label="Tela Studio AI 助手">
+        <header class="aiHeader">
+          <div class="aiTitle">
+            <span class="aiMark">✦</span>
+            <div>
+              <span class="eyebrow">TELA STUDIO · PRODUCTION ASSISTANT</span>
+              <h3>制片助理</h3>
+            </div>
+            <span class="aiScope">只提建议 · 改动由你确认</span>
+          </div>
+          <div class="aiHeaderTools">
+            <label class="aiModelSelect">
+              <span>对话模型</span>
+              <select v-model="aiModelKey" :disabled="aiThinking || aiApplying || !aiModels.length" @change="rememberAiModel">
+                <option v-if="!aiModels.length" value="">{{ aiLoadingModels ? '正在读取…' : '暂无可用模型' }}</option>
+                <option v-for="model in aiModels" :key="model.providerId + '::' + model.modelId" :value="model.providerId + '::' + model.modelId">{{ model.label }}{{ model.providerLabel ? ` · ${model.providerLabel}` : '' }}</option>
+              </select>
+            </label>
+            <button class="iconButton" :disabled="aiThinking" aria-label="刷新可用模型" title="刷新可用模型" @click="loadAiModels">↻</button>
+          <button class="iconButton" aria-label="关闭 AI 助手" @click="cancelAi(); showAi = false">×</button>
+          </div>
+        </header>
+
+        <div class="aiBody">
+          <div class="aiConversation">
+            <div ref="aiChatEl" class="aiChat" aria-live="polite">
+              <article v-for="turn in aiTurns" :key="turn.id" class="aiTurn" :class="`role-${turn.role}`">
+                <span class="aiRole">{{ turn.role === 'user' ? '你' : turn.role === 'note' ? '记录' : '助理' }}</span>
+                <div class="aiBubble">
+                  <p v-if="turn.text">{{ turn.text }}</p>
+                  <p v-if="turn.notice" class="aiNotice"><span class="aiPulse"></span>{{ turn.notice }}</p>
+                </div>
+              </article>
+            </div>
+            <div class="aiComposer">
+              <textarea v-model="aiInput" rows="2" :disabled="aiThinking || aiApplying || exporting || episodeState.running" placeholder="例如：把画布上已经完成的成片按顺序收进 Tela Studio，暂定每集 60 秒。" @keydown.ctrl.enter.prevent="sendAiMessage"></textarea>
+              <div class="aiComposerFoot">
+                <span>{{ aiModelError || (aiModels.length ? 'Ctrl + Enter 发送。AI 读取节点名称、状态和输出位置，不上传视频本体。' : '需要先在 Toonflow 中启用一个可用的对话模型。') }}</span>
+                <div>
+                  <button v-if="aiThinking" class="btn btnTiny btnDangerGhost" @click="cancelAi">停止</button>
+                  <button class="btn btnTiny btnAccent" :disabled="aiThinking || aiApplying || exporting || episodeState.running || !aiModels.length || !aiInput.trim()" @click="sendAiMessage">{{ aiThinking ? '等回答…' : '发送' }}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="aiActionPane">
+            <section class="aiGuide">
+              <span class="eyebrow">HOW IT WORKS</span>
+              <ol>
+                <li><b>读画布</b><span>读取当前画布的节点、名称、状态和输出。</span></li>
+                <li><b>提建议</b><span>给出选哪些成片、按什么顺序、推荐每集秒数。</span></li>
+                <li><b>你确认</b><span>点采纳后才冻结并加入工程，之后继续手工剪辑。</span></li>
+              </ol>
+            </section>
+
+            <section v-if="aiProposal" class="aiProposal">
+              <div class="aiProposalHead">
+                <span class="eyebrow">PROPOSAL · 等待确认</span>
+                <strong>{{ aiProposal.title }}</strong>
+                <p v-if="aiProposal.rationale">{{ aiProposal.rationale }}</p>
+              </div>
+              <dl>
+                <div><dt>视频</dt><dd>{{ aiProposal.selectedNames.join('、') || '不新增' }}</dd></div>
+                <div><dt>独立音轨</dt><dd>{{ aiProposal.audioName || '不加入' }}</dd></div>
+                <div><dt>每集目标</dt><dd>{{ aiProposal.episodeSeconds }} 秒</dd></div>
+              </dl>
+              <p v-if="aiProposalStale" class="aiWarning">画布在建议生成后发生了变化，这份建议已过期；请让 AI 重新检查后再试。</p>
+              <p v-if="aiModelError" class="aiWarning">{{ aiModelError }}</p>
+              <div class="aiProposalActions">
+                <button class="btn btnTiny btnAccent" :disabled="aiApplying || aiProposalStale || exporting || episodeState.running" @click="applyAiProposal">{{ aiApplying ? '正在采集…' : '采纳并采集' }}</button>
+                <button class="btn btnTiny" :disabled="aiApplying" @click="discardAiProposal">丢弃建议</button>
+              </div>
+              <small>采纳只创建片段、独立音轨与集长设置；不会自动删除旧片段或自动导出。</small>
+            </section>
+
+            <section v-else class="aiProposal aiProposalIdle">
+              <span class="eyebrow">PROPOSAL</span>
+              <p>还没有待确认提案。AI 整理好采片顺序后，会先出现在这里，不会直接改变工程。</p>
+            </section>
+
+            <section v-if="undoPoint" class="aiUndo">
+              <span class="eyebrow">UNDO AI ADOPTION</span>
+              <p>{{ undoPoint.label }}</p>
+              <button class="btn btnTiny" :disabled="aiApplying || exporting || episodeState.running" @click="undoLastAi">撤销到采纳前</button>
+              <small>撤销会覆盖采纳 AI 建议之后做过的手动调整和导出记录。</small>
+            </section>
+          </aside>
+        </div>
+      </section>
+
+      <section v-if="showExports" class="exportsPanel" aria-label="导出记录">
+        <header class="exportsHeader">
+          <div>
+            <span class="eyebrow">DELIVERED FILES</span>
+            <h3>导出记录</h3>
+          </div>
+          <div class="exportsHeadMeta">
+            <span>{{ project.exports.length }} 份成片</span>
+            <button class="iconButton" aria-label="关闭导出记录" @click="showExports = false">×</button>
+          </div>
+        </header>
+        <div v-if="!project.exports.length" class="materialEmpty">
+          <strong>还没有导出成片。</strong>
+          <span>导出整片或分集后，文件会出现在这里；分集不会拿其中一集去覆盖整片输出。</span>
+        </div>
+        <div v-else class="exportsList">
+          <article v-for="(record, index) in project.exports" :key="record.id" class="exportRecord">
+            <span class="exportOrdinal">{{ String(project.exports.length - index).padStart(2, '0') }}</span>
+            <div class="exportRecordMain">
+              <div class="exportRecordTitle">
+                <span class="exportKind" :class="{ episode: record.kind === 'episode' }">{{ record.kind === 'episode' ? `第 ${(record.episodeIndex || 0) + 1} / ${record.episodeCount || 1} 集` : '整片' }}</span>
+                <strong :title="record.path">{{ basename(record.path) }}</strong>
+              </div>
+              <small>{{ fmtDate(record.createdAt) }} · {{ fmtPrecise(record.totalDuration) }} · {{ record.clipCount }} 段 · {{ record.width }}×{{ record.height }} / {{ record.fps }} fps</small>
+              <span class="exportRecordPath" :title="record.path">{{ record.path }}</span>
+            </div>
+            <span class="exportRecordMode">{{ record.mode }}</span>
+          </article>
+        </div>
+      </section>
 
       <div v-if="!ready" class="loadingPane">
         <span class="loadingSpinner"></span>
@@ -269,17 +488,34 @@
 
         <footer class="exportDock">
           <div class="exportCopy">
-            <span class="eyebrow">FINAL EXPORT</span>
+            <span class="eyebrow">SEQUENCE EXPORT · 分集与整片</span>
             <strong>{{ exportSummary }}</strong>
             <small>{{ exportSubline }}</small>
           </div>
+          <label class="episodeSetting">
+            <span>每集目标</span>
+            <span class="episodeInputWrap">
+              <input type="number" min="5" max="3600" step="1" :value="episodeTargetInput" :disabled="exporting || episodeState.running" aria-label="每集目标秒数" @input="onEpisodeInput" @change="applyEpisodeTarget">
+              <i>秒</i>
+            </span>
+            <small>{{ episodeSummary }}</small>
+          </label>
           <div class="exportActions">
             <button v-if="exporting" class="btn btnDangerGhost" @click="cancelExport">取消导出</button>
-            <button class="exportButton" :disabled="exporting || busy === 'import' || !project.clips.length" @click="exportFilm">
-              <span v-if="exporting" class="exportProgressTrack"><i :style="{ width: exportPercent + '%' }"></i></span>
-              <span>{{ exporting ? `正在导出 ${exportPercent}%` : '导出这份成片' }}</span>
-              <b v-if="!exporting">→</b>
+            <button class="btn exportHistoryButton" :class="{ btnOn: showExports }" :aria-expanded="showExports" :disabled="exporting || episodeState.running" @click="toggleExportsPanel">记录 {{ project.exports.length }}</button>
+            <button class="exportButton exportSingle" :disabled="exporting || busy === 'import' || episodeState.running || !project.clips.length" title="把当前整条时间线导为一份 MP4，并回写到视频输出端口" @click="exportFilm">
+              <span v-if="exporting && !episodeState.running" class="exportProgressTrack"><i :style="{ width: exportPercent + '%' }"></i></span>
+              <span>{{ exporting && !episodeState.running ? `整片 ${exportPercent}%` : '导出整片' }}</span>
             </button>
+            <button class="exportButton exportEpisodes" :disabled="exporting || busy === 'import' || episodeState.running || !project.clips.length" :title="`按每集目标 ${project.episodeSeconds} 秒拆成 ${episodePlans.length} 份 MP4`" @click="exportEpisodes">
+              <span v-if="exporting && episodeState.running" class="exportProgressTrack"><i :style="{ width: exportPercent + '%' }"></i></span>
+              <span>{{ exporting && episodeState.running ? `分集 ${episodeState.current}/${episodeState.total}` : '分集导出' }}</span>
+            </button>
+          </div>
+          <div v-if="episodeState.running || episodeState.completed" class="exportStatus">
+            <span v-if="episodeState.running">正在导出第 {{ episodeState.current }} / {{ episodeState.total }} 集 · 已完成 {{ episodeState.completed }} 集 · 当前集 {{ exportPercent }}%</span>
+            <span v-else-if="episodeState.failed">分集导出已停止：已完成 {{ episodeState.completed }} / {{ episodeState.total }} 集，已完成文件保留在导出记录。</span>
+            <span v-else>分集导出完成 {{ episodeState.completed }} / {{ episodeState.total }} 集，可在导出记录查看每集文件。</span>
           </div>
           <div v-if="exportError" class="exportError">{{ exportError }}</div>
         </footer>
@@ -292,7 +528,13 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useVueFlow } from "@vue-flow/core";
 import { nodeSkeleton, useNode } from "@toonflow/nodes-scaffold/runtime";
+import {
+  STUDIO_MAX_EPISODE_SECONDS, STUDIO_MIN_EPISODE_SECONDS,
+  basenameOf, clampNumber, describeProposalSelection, planEpisodes, snapshotCanvas, stemOf,
+} from "./studioCore";
+import type { CanvasCandidate, CanvasSnapshot, EpisodePlan } from "./studioCore";
 
 defineOptions({ inheritAttrs: false });
 
@@ -342,6 +584,9 @@ type ExportRecord = {
   height: number;
   fps: number;
   mode: string;
+  kind?: "film" | "episode";
+  episodeIndex?: number;
+  episodeCount?: number;
 };
 
 type StudioProject = {
@@ -350,6 +595,8 @@ type StudioProject = {
   independentAudio: IndependentAudio | null;
   ignoredVersions: Record<string, string>;
   exports: ExportRecord[];
+  episodeSeconds: number;
+  aiModelKey: string;
 };
 
 type Offer = {
@@ -365,6 +612,22 @@ type Offer = {
 
 type Material = { path: string; name: string; kind: "video" | "audio" };
 type TrimSide = "in" | "out";
+type SourceTab = "canvas" | "workspace";
+type AiModel = { providerId: string; modelId: string; label: string; providerLabel?: string };
+type AiTurn = { id: string; role: "user" | "assistant" | "note"; text: string; notice?: string };
+type AiProposal = {
+  id: string;
+  selectedIds: string[];
+  selectedNames: string[];
+  audioId: string | null;
+  audioName: string;
+  episodeSeconds: number;
+  rationale: string;
+  title: string;
+  sourceDigest: string;
+};
+type UndoPoint = { project: StudioProject; label: string; createdAt: string };
+type EpisodeExportState = { running: boolean; completed: number; total: number; current: number; failed: boolean };
 
 const studioHandles = [
   { id: "videoInput", type: "target", dataType: "VIDEO", label: "上游成片" },
@@ -372,7 +635,8 @@ const studioHandles = [
   { id: "video", type: "source", dataType: "VIDEO", label: "Tela 成片" },
 ];
 
-const { id, node, nodeProps, outputs, nodeEvent, ffmpeg, files } = useNode({ label: "Tela 成片", handles: studioHandles });
+const { id, node, nodeProps, outputs, nodeEvent, ffmpeg, files, ai } = useNode({ label: "Tela 成片", handles: studioHandles });
+const flow = useVueFlow();
 const studioCache = `assets/${id}/studio`;
 const projectFilePath = `${studioCache}/project.json`;
 const MIN_CLIP_LENGTH = 0.2;
@@ -384,6 +648,8 @@ const emptyProject = (): StudioProject => ({
   independentAudio: null,
   ignoredVersions: {},
   exports: [],
+  episodeSeconds: 60,
+  aiModelKey: "",
 });
 
 const project = ref<StudioProject>(emptyProject());
@@ -395,8 +661,15 @@ const errorMessage = ref("");
 const noticeMessage = ref("");
 const saveState = ref<"idle" | "saving" | "saved" | "error">("idle");
 const showMaterials = ref(false);
+const sourceTab = ref<SourceTab>("canvas");
 const materials = ref<Material[]>([]);
 const scanning = ref(false);
+const canvas = ref<CanvasSnapshot>({ scannedAt: "", nodesTotal: 0, edgesTotal: 0, relations: [], candidates: [], nodeSummaries: [], omittedNodes: 0 });
+const canvasScanning = ref(false);
+const selectedSources = ref<Record<string, boolean>>({});
+const canvasPreviewId = ref("");
+const canvasPreviewUrl = ref("");
+const canvasImporting = ref(false);
 const offered = ref<Record<string, Offer>>({});
 const selectedClipId = ref("");
 const playhead = ref(0);
@@ -407,6 +680,21 @@ const loadedClipId = ref("");
 const previewDimensions = ref({ width: 0, height: 0 });
 const exportPercent = ref(0);
 const exportError = ref("");
+const episodeTargetInput = ref(60);
+const episodeState = ref<EpisodeExportState>({ running: false, completed: 0, total: 0, current: 0, failed: false });
+const showExports = ref(false);
+const undoPoint = ref<UndoPoint | null>(null);
+const showAi = ref(false);
+const aiModels = ref<AiModel[]>([]);
+const aiModelKey = ref("");
+const aiLoadingModels = ref(false);
+const aiModelError = ref("");
+const aiThinking = ref(false);
+const aiInput = ref("");
+const aiTurns = ref<AiTurn[]>([{ id: "welcome", role: "assistant", text: "我可以先读取当前画布，再给出一份可撤回的采片与分集建议。所有改动都要你确认；我不会改动画布上的上游节点。" }]);
+const aiProposal = ref<AiProposal | null>(null);
+const aiApplying = ref(false);
+const aiChatEl = ref<HTMLElement | null>(null);
 const dragFrom = ref<number | null>(null);
 const dragOver = ref<number | null>(null);
 const trimSide = ref<TrimSide | null>(null);
@@ -426,6 +714,8 @@ let rafHandle = 0;
 let switchingClip = false;
 let loadedAudioPath = "";
 let exportController: AbortController | null = null;
+let aiController: AbortController | null = null;
+let canvasPreviewObjectUrl = "";
 
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
 const messageOf = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
@@ -475,6 +765,8 @@ function normalizeProject(raw: unknown): StudioProject {
   normalized.independentAudio ||= null;
   normalized.ignoredVersions ||= {};
   normalized.exports ||= [];
+  normalized.episodeSeconds = clampNumber(candidate.episodeSeconds, STUDIO_MIN_EPISODE_SECONDS, STUDIO_MAX_EPISODE_SECONDS, 60);
+  normalized.aiModelKey = typeof candidate.aiModelKey === "string" ? candidate.aiModelKey : "";
   normalized.clips = normalized.clips.filter(clip => clip && typeof clip.snapshotPath === "string").map(clip => {
     const duration = Math.max(0.02, Number(clip.duration) || 0.02);
     const outPoint = clamp(Number(clip.outPoint) || duration, 0.02, duration);
@@ -499,6 +791,12 @@ function normalizeProject(raw: unknown): StudioProject {
 
 const clipLength = (clip: Clip) => Math.max(0, clip.outPoint - clip.inPoint);
 const totalDuration = computed(() => project.value.clips.reduce((sum, clip) => sum + clipLength(clip), 0));
+const episodePlans = computed<EpisodePlan<Clip>[]>(() => planEpisodes(project.value.clips, project.value.episodeSeconds, clip => clip.sourceKey, project.value.clips[0]?.fps || 24));
+const episodeSummary = computed(() => {
+  if (!episodePlans.value.length) return "加入片段后按目标集长自动拆集";
+  if (episodePlans.value.length === 1) return `整片不足一个集长，仍为 1 集 · ${fmtPrecise(totalDuration.value)}`;
+  return `${episodePlans.value.length} 集 · ${episodePlans.value.map(plan => fmtPrecise(plan.duration)).join(" / ")}`;
+});
 const selectedIndex = computed(() => {
   const index = project.value.clips.findIndex(clip => clip.id === selectedClipId.value);
   return index >= 0 ? index : 0;
@@ -523,11 +821,11 @@ const exportSummary = computed(() => {
   return `${project.value.clips.length} 段 · ${fmtPrecise(totalDuration.value)} · ${exportDimensions.value.width}×${exportDimensions.value.height}`;
 });
 const exportSubline = computed(() => {
+  const lastExport = project.value.exports[0];
+  if (lastExport) return `H.264 / AAC · ${lastExport.fps || exportDimensions.value.fps} fps · 上次导出：${lastExport.mode}`;
   const original = project.value.clips.filter(clip => !clip.muted && clip.hasAudio).length;
   const audio = project.value.independentAudio ? "保留原声片段 + 独立音轨" : (original ? "只保留各片段自己的原声" : "全片静音");
-  const lastExport = project.value.exports[0];
-  const lastExportLabel = lastExport ? ` · 上次 ${fmtDate(lastExport.createdAt)}` : "";
-  return `H.264 / AAC · ${exportDimensions.value.fps} fps · ${audio}${lastExportLabel}`;
+  return `H.264 / AAC · ${exportDimensions.value.fps} fps · ${audio}`;
 });
 
 const isIgnored = (offer: Offer) => project.value.ignoredVersions[offer.sourceKey] === offer.versionId;
@@ -721,9 +1019,495 @@ async function flushProject() {
   await queueProjectWrite();
 }
 
+const existingCanvasSourceKeys = computed(() => new Set([
+  ...project.value.clips.map(clip => clip.sourceKey),
+  ...(project.value.independentAudio ? [project.value.independentAudio.sourceKey] : []),
+]));
+const canvasCandidates = computed(() => canvas.value.candidates);
+const selectedCanvasVideos = computed(() => canvasCandidates.value.filter(candidate => candidate.kind === "video" && selectedSources.value[candidate.id] && !existingCanvasSourceKeys.value.has(candidate.id)));
+const selectedCanvasAudio = computed(() => canvasCandidates.value.find(candidate => candidate.kind === "audio" && selectedSources.value[candidate.id]) || null);
+const selectedCanvasCount = computed(() => selectedCanvasVideos.value.length + (selectedCanvasAudio.value ? 1 : 0));
+const canvasVideoCandidates = computed(() => canvasCandidates.value.filter(candidate => candidate.kind === "video"));
+const canvasAudioCandidates = computed(() => canvasCandidates.value.filter(candidate => candidate.kind === "audio"));
+const selectableCanvasCandidates = computed(() => canvasCandidates.value.filter(candidate => !existingCanvasSourceKeys.value.has(candidate.id)));
+const selectableCanvasVideos = computed(() => canvasVideoCandidates.value.filter(candidate => !existingCanvasSourceKeys.value.has(candidate.id)));
+const allCanvasSelected = computed(() => selectableCanvasVideos.value.length > 0 && selectableCanvasVideos.value.every(candidate => selectedSources.value[candidate.id]));
+const canvasPreviewCandidate = computed(() => canvasCandidates.value.find(candidate => candidate.id === canvasPreviewId.value) || null);
+const canvasSignature = computed(() => canvas.value.candidates.map(candidate => `${candidate.id}|${candidate.url}|${candidate.kind}`).join("\n"));
+const selectedAiModel = computed(() => aiModels.value.find(model => `${model.providerId}::${model.modelId}` === aiModelKey.value) || null);
+const aiProposalStale = computed(() => Boolean(aiProposal.value && aiProposal.value.sourceDigest !== canvasSignature.value));
+
+function nodesInFlow() {
+  const value: any = (flow as any).getNodes;
+  return (value && typeof value === "object" && "value" in value ? value.value : value) || [];
+}
+
+function edgesInFlow() {
+  const value: any = (flow as any).getEdges;
+  return (value && typeof value === "object" && "value" in value ? value.value : value) || [];
+}
+
+function refreshCanvasSnapshot(resetSelection = true) {
+  canvas.value = snapshotCanvas(nodesInFlow(), edgesInFlow(), id);
+  if (resetSelection) {
+    selectedSources.value = Object.fromEntries(canvas.value.candidates
+      .filter(candidate => !existingCanvasSourceKeys.value.has(candidate.id))
+      .map(candidate => [candidate.id, true]));
+    if (canvasPreviewId.value && !canvas.value.candidates.some(candidate => candidate.id === canvasPreviewId.value)) {
+      canvasPreviewId.value = "";
+      canvasPreviewUrl.value = "";
+    }
+  }
+}
+
+async function scanCanvas(resetSelection = true) {
+  if (canvasScanning.value) return;
+  canvasScanning.value = true;
+  try {
+    refreshCanvasSnapshot(resetSelection);
+  } catch (cause) {
+    errorMessage.value = `读取画布节点失败：${messageOf(cause)}`;
+  } finally {
+    canvasScanning.value = false;
+  }
+}
+
+function openSourcePanel(tab: SourceTab) {
+  if (exporting.value || episodeState.value.running) return;
+  if (showMaterials.value && sourceTab.value === tab) {
+    showMaterials.value = false;
+    return;
+  }
+  showAi.value = false;
+  showExports.value = false;
+  sourceTab.value = tab;
+  showMaterials.value = true;
+  if (tab === "canvas") void scanCanvas(true);
+  else void scanMaterials();
+}
+
 function toggleMaterials() {
-  showMaterials.value = !showMaterials.value;
-  if (showMaterials.value) void scanMaterials();
+  openSourcePanel("workspace");
+}
+
+function toggleCanvasPanel() {
+  openSourcePanel("canvas");
+}
+
+function switchSourceTab(tab: SourceTab) {
+  if (exporting.value || episodeState.value.running) return;
+  showAi.value = false;
+  showExports.value = false;
+  showMaterials.value = true;
+  if (sourceTab.value === tab && (tab === "workspace" ? materials.value.length : canvas.value.scannedAt)) return;
+  sourceTab.value = tab;
+  if (tab === "canvas") void scanCanvas(true);
+  else void scanMaterials();
+}
+
+function applyEpisodeTarget() {
+  if (exporting.value || episodeState.value.running) {
+    episodeTargetInput.value = project.value.episodeSeconds;
+    return;
+  }
+  project.value.episodeSeconds = Math.round(clampNumber(episodeTargetInput.value, STUDIO_MIN_EPISODE_SECONDS, STUDIO_MAX_EPISODE_SECONDS, 60));
+  episodeTargetInput.value = project.value.episodeSeconds;
+}
+
+function onEpisodeInput(event: Event) {
+  episodeTargetInput.value = Number((event.target as HTMLInputElement).value);
+}
+
+async function loadAiModels() {
+  if (aiLoadingModels.value) return;
+  aiLoadingModels.value = true;
+  aiModelError.value = "";
+  try {
+    const models = await ai.getModels();
+    aiModels.value = (models || []).map(model => ({
+      providerId: model.providerId,
+      modelId: model.modelId,
+      label: model.label,
+      providerLabel: model.providerLabel,
+    }));
+    const rememberedKey = aiModelKey.value || project.value.aiModelKey;
+    const keyExists = aiModels.value.some(model => `${model.providerId}::${model.modelId}` === rememberedKey);
+    const chosen = keyExists ? rememberedKey : (aiModels.value[0] ? `${aiModels.value[0].providerId}::${aiModels.value[0].modelId}` : "");
+    aiModelKey.value = chosen;
+    project.value.aiModelKey = chosen;
+    if (!aiModels.value.length) aiModelError.value = "当前没有可用的对话模型。请先在 Toonflow 的供应商设置中配置并启用一个语言模型。";
+  } catch (cause) {
+    aiModelError.value = `读取对话模型失败：${messageOf(cause)}`;
+  } finally {
+    aiLoadingModels.value = false;
+  }
+}
+
+function rememberAiModel() {
+  project.value.aiModelKey = aiModelKey.value;
+  aiModelError.value = "";
+}
+
+function toggleAiPanel() {
+  if (showAi.value) {
+    cancelAi();
+    showAi.value = false;
+    return;
+  }
+  showAi.value = true;
+  showMaterials.value = false;
+  showExports.value = false;
+  void scanCanvas(false);
+  void loadAiModels();
+}
+
+function toggleExportsPanel() {
+  if (exporting.value || episodeState.value.running) return;
+  showExports.value = !showExports.value;
+  if (showExports.value) {
+    showMaterials.value = false;
+    showAi.value = false;
+  }
+}
+
+function cancelAi() {
+  if (aiController) aiController.abort();
+}
+
+function proposedSelection(args: Record<string, unknown>) {
+  const ids = Array.isArray(args.videoIds) ? args.videoIds.map(String) : [];
+  const audioId = typeof args.audioId === "string" && args.audioId.trim() ? args.audioId.trim() : null;
+  refreshCanvasSnapshot(false);
+  const selection = describeProposalSelection(ids, canvasCandidates.value, existingCanvasSourceKeys.value, audioId);
+  if (selection.unknown.length) throw new Error(`画布里找不到这些视频输出：${selection.unknown.join(", ")}`);
+  if (audioId && !selection.audio) {
+    const found = canvasCandidates.value.find(candidate => candidate.id === audioId);
+    throw new Error(found ? "audioId 指向的不是可用的音频输出" : `画布里找不到这条音频输出：${audioId}`);
+  }
+  if (!selection.newVideos.length && !selection.audio) throw new Error("没有可以新采集的视频或音频；请不要提交已经在工程里的素材");
+  const seconds = Math.round(clampNumber(args.episodeSeconds, STUDIO_MIN_EPISODE_SECONDS, STUDIO_MAX_EPISODE_SECONDS, project.value.episodeSeconds));
+  const proposal: AiProposal = {
+    id: randomId(),
+    selectedIds: selection.newVideos.map(candidate => candidate.id),
+    selectedNames: selection.newVideos.map(candidate => candidate.label),
+    audioId: selection.audio?.id || null,
+    audioName: selection.audio?.label || "",
+    episodeSeconds: seconds,
+    rationale: String(args.rationale || "").trim().slice(0, 1200),
+    title: String(args.title || "AI 采片建议").trim().slice(0, 80),
+    sourceDigest: canvasSignature.value,
+  };
+  aiProposal.value = proposal;
+  return {
+    status: "awaiting_user_confirmation",
+    title: proposal.title,
+    videos: selection.newVideos.map(candidate => ({ id: candidate.id, label: candidate.label })),
+    audio: selection.audio ? { id: selection.audio.id, label: selection.audio.label } : null,
+    episodeSeconds: seconds,
+  };
+}
+
+const aiTools = [
+  {
+    name: "inspectCanvas",
+    description: "读取当前 Toonflow 画布的实时快照，包括所有可识别节点摘要、可用的视频与音频输出、节点位置和连线。任何采片建议都必须使用这里返回的真实 id。",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    execute: () => {
+      refreshCanvasSnapshot(false);
+      return canvas.value;
+    },
+  },
+  {
+    name: "inspectProject",
+    description: "读取 Tela Studio 里已经冻结的片段、顺序、是否静音、独立音轨、当前每集秒数和最近导出记录。",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    execute: () => ({
+      episodeSeconds: project.value.episodeSeconds,
+      clips: project.value.clips.map(clip => ({
+        name: clip.name, sourceKey: clip.sourceKey, duration: clipLength(clip), originalDuration: clip.duration,
+        muted: clip.muted, hasAudio: clip.hasAudio,
+      })),
+      independentAudio: project.value.independentAudio?.label || null,
+      recentExports: project.value.exports.slice(0, 8).map(record => ({ mode: record.mode, path: record.path, duration: record.totalDuration })),
+    }),
+  },
+  {
+    name: "proposeCollection",
+    description: "提交一份等待用户确认的采片提案。不要假装已经修改工程；只有用户点击采纳后前端才会冻结文件并加入片段。可同时建议每集秒数。",
+    parameters: {
+      type: "object",
+      properties: {
+        videoIds: { type: "array", items: { type: "string" }, description: "从 inspectCanvas 的 candidates 中选择要按顺序加入的、kind 为 video 的 id。" },
+        audioId: { type: "string", description: "可选：inspectCanvas 返回的一个 kind 为 audio 的 id；空字符串表示不用独立音轨。" },
+        episodeSeconds: { type: "number", minimum: STUDIO_MIN_EPISODE_SECONDS, maximum: STUDIO_MAX_EPISODE_SECONDS, description: "建议的每集秒数。" },
+        title: { type: "string", description: "给这次采片建议的短标题。" },
+        rationale: { type: "string", description: "用简短中文说明为什么按这个顺序选这些视频、是否加独立音轨、为什么建议这个集长；只根据看到的节点信息，不要编造内容。" },
+      },
+      required: ["videoIds", "episodeSeconds", "title", "rationale"],
+      additionalProperties: false,
+    },
+    execute: (args: Record<string, unknown>) => proposedSelection(args),
+  },
+];
+
+async function sendAiMessage() {
+  const text = aiInput.value.trim();
+  if (!text || aiThinking.value) return;
+  if (!aiModels.value.length) await loadAiModels();
+  const model = selectedAiModel.value;
+  if (!model) {
+    aiModelError.value ||= "当前没有可用的对话模型，无法发送。";
+    return;
+  }
+  const history = aiTurns.value.slice(-8).filter(turn => turn.role !== "note" && turn.text && turn.id !== "welcome");
+  // A new question starts a new proposal context. Do not leave a previous
+  // suggestion actionable if this request fails or returns none.
+  aiProposal.value = null;
+  aiModelError.value = "";
+  aiInput.value = "";
+  aiTurns.value.push({ id: randomId(), role: "user", text });
+  aiTurns.value.push({ id: randomId(), role: "assistant", text: "", notice: "正在读取画布…" });
+  const turn = aiTurns.value[aiTurns.value.length - 1];
+  aiThinking.value = true;
+  aiController = new AbortController();
+  refreshCanvasSnapshot(false);
+  await nextTick();
+  if (aiChatEl.value) aiChatEl.value.scrollTop = aiChatEl.value.scrollHeight;
+  const systemPrompt = [
+    "你是 Tela Studio 的制片助理，工作在当前 Toonflow 画布内。你的职责是帮助用户从画布上已经完成的上游成片里挑选素材，整理成可继续手工调整的粗剪采片提案。你不能调用模型生成新素材，也不能修改 Toonflow 节点。",
+    "必须先调用 inspectCanvas 查看真实节点；需要避免重复采集时调用 inspectProject。只依据工具返回的信息，绝不编造节点、id、时长或画面内容。",
+    "挑选时以视频节点的自然编号及名称顺序为主；如用户另有顺序要求须遵从。只有画布里明确存在的音频输出才能作为独立音轨。每集秒数必须在 5 到 3600 之间。",
+    "用户要采片时必须调用 proposeCollection 提交提案；该工具只生成待确认建议，不会改动工程。工具返回后，用简短中文告诉用户你建议了什么以及需要在提案卡里点“采纳并采集”。不要声称已经加入片段或已经导出。",
+  ].join("\n");
+  const transcript = history.length ? `此前对话（仅供参考）：\n${history.map(item => `${item.role === "user" ? "用户" : "助理"}：${item.text}`).join("\n")}\n\n` : "";
+  try {
+    const result = await ai.generate({
+      providerId: model.providerId,
+      modelId: model.modelId,
+      prompt: `${transcript}用户的新消息：${text}`,
+      systemPrompt,
+      tools: aiTools,
+      signal: aiController.signal,
+      onEvent: (event: any) => {
+        if (event.type === "text") {
+          turn.notice = "";
+          turn.text += event.delta;
+        } else if (event.type === "toolStart") {
+          turn.notice = event.name === "inspectCanvas" ? "正在查看画布节点…" : event.name === "inspectProject" ? "正在核对已经采集的工程…" : "正在整理采片提案…";
+        } else if (event.type === "toolEnd") {
+          turn.notice = event.isError ? "工具没有接受这次请求，正在调整…" : "已读到工具结果，继续整理…";
+        }
+        if (aiChatEl.value) aiChatEl.value.scrollTop = aiChatEl.value.scrollHeight;
+      },
+    });
+    const answer = String(result?.text || "").trim();
+    turn.text = answer || (aiProposal.value ? "我整理了一份采片建议，请在下方提案卡中确认。" : "这次没有得到文字回复。");
+    turn.notice = "";
+  } catch (cause) {
+    turn.notice = "";
+    turn.text = aiController?.signal.aborted ? "已停止这次回答。" : `这次没有完成：${messageOf(cause)}`;
+  } finally {
+    aiThinking.value = false;
+    aiController = null;
+  }
+}
+
+async function applyAiProposal() {
+  const proposal = aiProposal.value;
+  if (!proposal || aiApplying.value || exporting.value || episodeState.value.running) return;
+  refreshCanvasSnapshot(false);
+  if (aiProposalStale.value) {
+    aiModelError.value = "画布的可采集输出在建议生成后发生了变化，请让 AI 重新检查当前画布。";
+    return;
+  }
+  const selection = describeProposalSelection(proposal.selectedIds, canvasCandidates.value, existingCanvasSourceKeys.value, proposal.audioId);
+  if (selection.unknown.length) {
+    aiModelError.value = "这份建议引用了当前画布已不存在的输出，请重新生成。";
+    return;
+  }
+  if (!selection.newVideos.length && !selection.audio) {
+    aiModelError.value = "建议里的素材已经都在工程中，无需重复采集。";
+    return;
+  }
+  const before = clone(project.value);
+  aiApplying.value = true;
+  errorMessage.value = "";
+  const nextSelected: Record<string, boolean> = {};
+  for (const candidate of selection.newVideos) nextSelected[candidate.id] = true;
+  if (selection.audio) nextSelected[selection.audio.id] = true;
+  selectedSources.value = nextSelected;
+  try {
+    const imported = await importSelectedCanvas(proposal.selectedIds);
+    if (imported > 0) {
+      undoPoint.value = { project: before, label: `采纳 AI 建议「${proposal.title}」`, createdAt: new Date().toISOString() };
+      project.value.episodeSeconds = proposal.episodeSeconds;
+      episodeTargetInput.value = proposal.episodeSeconds;
+      aiProposal.value = null;
+      aiModelError.value = "";
+      aiTurns.value.push({ id: randomId(), role: "note", text: `已采纳${proposal.title}：采集 ${imported} 项，每集 ${proposal.episodeSeconds} 秒。之后的裁剪和排序由你继续调整；AI 面板的撤销会回到采纳前并覆盖之后的手动改动。` });
+    }
+  } finally {
+    aiApplying.value = false;
+  }
+}
+
+function discardAiProposal() {
+  aiProposal.value = null;
+  aiModelError.value = "";
+}
+
+async function undoLastAi() {
+  if (!undoPoint.value || exporting.value || aiApplying.value || episodeState.value.running) return;
+  pausePlayback();
+  project.value = clone(undoPoint.value.project);
+  const label = undoPoint.value.label;
+  undoPoint.value = null;
+  selectedClipId.value = project.value.clips[0]?.id || "";
+  episodeTargetInput.value = project.value.episodeSeconds;
+  loadedAudioPath = "";
+  playhead.value = 0;
+  if (!project.value.clips.length) {
+    previewToken += 1;
+    loadedClipId.value = "";
+    loadedClipIndex.value = -1;
+    previewDimensions.value = { width: 0, height: 0 };
+    if (playerEl.value) {
+      playerEl.value.removeAttribute("src");
+      playerEl.value.load();
+    }
+  } else {
+    await nextTick();
+    await renderPreviewAt(0, false);
+  }
+  noticeMessage.value = `已撤销${label}，工程已回到采纳前的样子。`;
+}
+
+function toggleCanvasCandidate(candidate: CanvasCandidate, checked: boolean) {
+  if (candidate.kind === "audio") {
+    const next: Record<string, boolean> = {};
+    for (const [key, value] of Object.entries(selectedSources.value)) if (canvas.value.candidates.find(item => item.id === key)?.kind === "video") next[key] = value;
+    if (checked) next[candidate.id] = true;
+    selectedSources.value = next;
+    return;
+  }
+  selectedSources.value = { ...selectedSources.value, [candidate.id]: checked };
+}
+
+function onCanvasCandidateChange(candidate: CanvasCandidate, event: Event) {
+  toggleCanvasCandidate(candidate, (event.target as HTMLInputElement).checked);
+}
+
+function toggleAllCanvasCandidates(checked: boolean) {
+  const next: Record<string, boolean> = {};
+  for (const candidate of selectableCanvasCandidates.value) {
+    if (candidate.kind === "video") next[candidate.id] = checked;
+  }
+  if (selectedCanvasAudio.value) next[selectedCanvasAudio.value.id] = true;
+  selectedSources.value = next;
+}
+
+function closeCanvasPreview() {
+  canvasPreviewId.value = "";
+  canvasPreviewUrl.value = "";
+}
+
+async function previewCanvasCandidate(candidate: CanvasCandidate) {
+  canvasPreviewId.value = candidate.id;
+  canvasPreviewUrl.value = "";
+  try {
+    canvasPreviewUrl.value = await ensureObjectUrl(candidate.url, candidate.mimeType);
+  } catch (cause) {
+    canvasPreviewUrl.value = "";
+    errorMessage.value = `预览素材失败：${messageOf(cause)}`;
+  }
+}
+
+function offerFromCanvas(candidate: CanvasCandidate, digest: string, mimeType: string, size = 0): Offer {
+  return {
+    sourceKey: candidate.id,
+    kind: candidate.kind,
+    url: candidate.url,
+    name: candidate.label || stemOf(candidate.fileName),
+    mimeType,
+    versionId: digest,
+    size,
+    detectedAt: new Date().toISOString(),
+  };
+}
+
+async function importSelectedCanvas(orderedIds: string[] = []): Promise<number> {
+  if (canvasImporting.value || exporting.value || busy.value === "import" || episodeState.value.running) return 0;
+  refreshCanvasSnapshot(false);
+  const ordered = [...new Set(orderedIds)];
+  const selectedVideos = ordered.length
+    ? ordered.map(candidateId => canvasCandidates.value.find(candidate => candidate.id === candidateId))
+      .filter((candidate): candidate is CanvasCandidate => Boolean(candidate && candidate.kind === "video" && selectedSources.value[candidate.id] && !existingCanvasSourceKeys.value.has(candidate.id)))
+    : selectedCanvasVideos.value;
+  const ids = selectedVideos.map(candidate => candidate.id);
+  const audioCandidate = selectedCanvasAudio.value;
+  if (!ids.length && !audioCandidate) {
+    noticeMessage.value = "先勾选要采集到工程的视频或音频。";
+    return 0;
+  }
+  pausePlayback();
+  canvasImporting.value = true;
+  errorMessage.value = "";
+  const createdClips: Clip[] = [];
+  let createdAudio: IndependentAudio | null = null;
+  let audioArchived: ArchivedVersion[] = [];
+  let existingAudio: IndependentAudio | null = null;
+  try {
+    for (const candidate of selectedVideos) {
+      if (existingCanvasSourceKeys.value.has(candidate.id)) continue;
+      const frozen = await freezeSource(candidate.url, "video", "", candidate.label);
+      const offer = offerFromCanvas(candidate, frozen.digest, frozen.mimeType);
+      const clip = makeClip(offer, frozen);
+      clip.name = candidate.label || stemOf(candidate.fileName) || clip.name;
+      createdClips.push(clip);
+    }
+    if (audioCandidate && !existingCanvasSourceKeys.value.has(audioCandidate.id)) {
+      const frozen = await freezeSource(audioCandidate.url, "audio", "", audioCandidate.label);
+      existingAudio = project.value.independentAudio;
+      audioArchived = existingAudio ? [...existingAudio.archived, {
+        versionId: existingAudio.versionId,
+        capturedAt: existingAudio.capturedAt,
+        snapshotPath: existingAudio.snapshotPath,
+        sourceUrl: existingAudio.sourceUrl,
+      }] : [];
+      createdAudio = {
+        id: existingAudio?.id || randomId(),
+        label: audioCandidate.label || stemOf(audioCandidate.fileName),
+        sourceKey: audioCandidate.id,
+        sourceUrl: audioCandidate.url,
+        versionId: frozen.digest,
+        capturedAt: new Date().toISOString(),
+        snapshotPath: frozen.snapshotPath,
+        mimeType: frozen.mimeType,
+        duration: frozen.probed.duration,
+        archived: audioArchived,
+      };
+    }
+    if (!createdClips.length && !createdAudio) {
+      noticeMessage.value = "勾选的素材已经在工程里；没有重复冻结。";
+      refreshCanvasSnapshot(true);
+      return 0;
+    }
+    if (createdClips.length) project.value.clips.push(...createdClips);
+    if (createdAudio) project.value.independentAudio = createdAudio;
+    selectedClipId.value = createdClips[0]?.id || project.value.clips[0]?.id || "";
+    const index = Math.max(0, project.value.clips.findIndex(clip => clip.id === selectedClipId.value));
+    showMaterials.value = false;
+    refreshCanvasSnapshot(false);
+    noticeMessage.value = `已从当前画布采集 ${createdClips.length} 段${createdAudio ? " + 独立音轨" : ""}；源版本已冻结，可继续手动调整。`;
+    await nextTick();
+    await renderPreviewAt(timelineStart(index), false);
+    return createdClips.length + (createdAudio ? 1 : 0);
+  } catch (cause) {
+    errorMessage.value = `画布采集失败：${messageOf(cause)}`;
+    return 0;
+  } finally {
+    canvasImporting.value = false;
+  }
 }
 
 async function scanMaterials() {
@@ -1393,13 +2177,16 @@ function stopTrimDrag() {
   window.removeEventListener("pointercancel", stopTrimDrag);
 }
 
-function buildFilterGraph(clips: Clip[], independent: IndependentAudio | null, total: number, width: number, height: number, fps: number) {
+function buildFilterGraph(clips: Clip[], independent: IndependentAudio | null, total: number, width: number, height: number, fps: number, audioOffset = 0) {
   const parts: string[] = [];
   clips.forEach((clip, index) => {
     const start = clip.inPoint.toFixed(3);
     const end = clip.outPoint.toFixed(3);
     const duration = clipLength(clip).toFixed(3);
-    parts.push(`[${index}:v]trim=start=${start}:end=${end},setpts=PTS-STARTPTS,scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${fps},format=yuv420p[v${index}]`);
+    // Include the frame containing inPoint. A fractional episode cut can otherwise
+    // sit between two frame timestamps and omit that frame from both episodes.
+    const videoStart = Math.max(0, Math.floor(clip.inPoint * fps + 1e-6) / fps - 1e-4).toFixed(6);
+    parts.push(`[${index}:v]trim=start=${videoStart}:end=${end},setpts=PTS-STARTPTS,scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${fps},format=yuv420p[v${index}]`);
     if (!clip.muted && clip.hasAudio) {
       parts.push(`[${index}:a]atrim=start=${start}:end=${end},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur=${duration},atrim=duration=${duration}[a${index}]`);
     } else {
@@ -1408,14 +2195,17 @@ function buildFilterGraph(clips: Clip[], independent: IndependentAudio | null, t
   });
   parts.push(`${clips.map((_, index) => `[v${index}][a${index}]`).join("")}concat=n=${clips.length}:v=1:a=1[outv][outa]`);
   let finalAudio = "outa";
-  if (independent) {
+  // A later episode starts after a short track has already ended. Feeding that
+  // empty slice to amix shortens the episode's otherwise complete original audio.
+  if (independent && independent.duration > Math.max(0, audioOffset)) {
     const inputIndex = clips.length;
     const originalAudible = clips.some(clip => !clip.muted && clip.hasAudio);
+    const audioBase = `[${inputIndex}:a]atrim=start=${Math.max(0, audioOffset).toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo`;
     if (originalAudible) {
-      parts.push(`[${inputIndex}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[extraaudio]`);
-      parts.push(`[outa][extraaudio]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=false[finalaudio]`);
+      parts.push(`${audioBase}[extraaudio]`);
+      parts.push(`[outa][extraaudio]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95:level=false,atrim=duration=${total.toFixed(3)}[finalaudio]`);
     } else {
-      parts.push(`[${inputIndex}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur=${total.toFixed(3)},atrim=duration=${total.toFixed(3)}[finalaudio]`);
+      parts.push(`${audioBase},apad=whole_dur=${total.toFixed(3)},atrim=duration=${total.toFixed(3)}[finalaudio]`);
     }
     finalAudio = "finalaudio";
   }
@@ -1428,27 +2218,22 @@ function timemarkToSeconds(value: string) {
   return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
 }
 
-async function exportFilm() {
-  if (exporting.value || busy.value === "import" || !project.value.clips.length) return;
-  pausePlayback();
-  exportController = new AbortController();
-  exporting.value = true;
-  exportError.value = "";
-  noticeMessage.value = "";
-  exportPercent.value = 0;
+type ExportKind = "film" | "episode";
+
+async function exportSequence(clips: Clip[], frozenProject: StudioProject, dims: { width: number; height: number; fps: number }, info: { kind: ExportKind; episodeIndex?: number; episodeCount?: number; audioOffset?: number }): Promise<ExportRecord> {
   const ws = files.getWorkspaceFiles();
-  const frozenProject = clone(project.value);
-  const clips = frozenProject.clips;
   const total = clips.reduce((sum, clip) => sum + clipLength(clip), 0);
-  const dims = exportDimensions.value;
-  const { graph, videoLabel, audioLabel } = buildFilterGraph(clips, frozenProject.independentAudio, total, dims.width, dims.height, dims.fps);
+  const { graph, videoLabel, audioLabel } = buildFilterGraph(clips, frozenProject.independentAudio, total, dims.width, dims.height, dims.fps, info.audioOffset || 0);
   const exportId = randomId();
-  const outputPath = `${studioCache}/film-${exportId}.mp4`;
+  const outputPath = info.kind === "episode"
+    ? `${studioCache}/episode-${String((info.episodeIndex || 0) + 1).padStart(2, "0")}-${exportId}.mp4`
+    : `${studioCache}/film-${exportId}.mp4`;
   let started = false;
   let completed = false;
   try {
+    if (!exportController) throw new Error("导出任务已结束");
     const session = await ffmpeg(exportController.signal);
-    if (!exporting.value) return;
+    if (!exporting.value) throw new Error("导出任务已结束");
     const command = session();
     clips.forEach(clip => command.input(clip.snapshotPath));
     if (frozenProject.independentAudio) command.input(frozenProject.independentAudio.snapshotPath);
@@ -1485,6 +2270,11 @@ async function exportFilm() {
     });
     const verified = await probeMedia(outputPath, "video");
     if (!(verified.duration > 0)) throw new Error("导出完成但结果无法读取");
+    const originalAudible = clips.some(clip => !clip.muted && clip.hasAudio);
+    const independentAudible = Boolean(frozenProject.independentAudio && frozenProject.independentAudio.duration > Math.max(0, info.audioOffset || 0));
+    const audioMode = originalAudible && independentAudible
+      ? "保留片段原声 + 独立音轨"
+      : originalAudible ? "只保留片段原声" : independentAudible ? "仅保留独立音轨" : "全片静音";
     const record: ExportRecord = {
       id: exportId,
       path: outputPath,
@@ -1494,14 +2284,40 @@ async function exportFilm() {
       width: dims.width,
       height: dims.height,
       fps: dims.fps,
-      mode: frozenProject.independentAudio ? "保留片段原声 + 独立音轨" : (clips.some(clip => !clip.muted && clip.hasAudio) ? "只保留片段原声" : "全片静音"),
+      mode: info.kind === "episode" ? `第 ${(info.episodeIndex || 0) + 1} 集 · ${audioMode}` : audioMode,
+      kind: info.kind,
+      ...(info.kind === "episode" ? { episodeIndex: info.episodeIndex, episodeCount: info.episodeCount } : {}),
     };
     project.value.exports.unshift(record);
-    (outputs.value as Record<string, unknown>).video = { dataType: "VIDEO", value: { url: outputPath, mimeType: "video/mp4" } };
-    syncNodeData();
-    exportPercent.value = 100;
+    if (info.kind === "film") {
+      (outputs.value as Record<string, unknown>).video = { dataType: "VIDEO", value: { url: outputPath, mimeType: "video/mp4" } };
+      syncNodeData();
+    }
     completed = true;
-    noticeMessage.value = `已导出「${basename(outputPath)}」，${clips.length} 段，${fmtPrecise(total)}。`;
+    return record;
+  } finally {
+    if (!completed) {
+      try { await ws.remove(outputPath); } catch { /* A cancelled encoder may not have created a target yet. */ }
+    }
+  }
+}
+
+async function exportFilm() {
+  if (exporting.value || busy.value === "import" || episodeState.value.running || !project.value.clips.length) return;
+  pausePlayback();
+  exportController = new AbortController();
+  exporting.value = true;
+  exportError.value = "";
+  noticeMessage.value = "";
+  exportPercent.value = 0;
+  const frozenProject = clone(project.value);
+  const clips = frozenProject.clips;
+  const total = clips.reduce((sum, clip) => sum + clipLength(clip), 0);
+  const dims = exportDimensions.value;
+  try {
+    const record = await exportSequence(clips, frozenProject, dims, { kind: "film" });
+    exportPercent.value = 100;
+    noticeMessage.value = `已导出整片「${basename(record.path)}」，${clips.length} 段，${fmtPrecise(total)}。`;
   } catch (cause) {
     if (exportController.signal.aborted) {
       noticeMessage.value = "已取消导出；未完成的文件不会列为成片。";
@@ -1509,12 +2325,49 @@ async function exportFilm() {
       exportError.value = `导出未完成：${describeExportError(cause)}`;
     }
   } finally {
-    if (!completed) {
-      try { await ws.remove(outputPath); } catch { /* A cancelled encoder may not have created a target yet. */ }
-    }
     exportController = null;
     exporting.value = false;
     exportPercent.value = 0;
+  }
+}
+
+async function exportEpisodes() {
+  if (exporting.value || busy.value === "import" || episodeState.value.running || !project.value.clips.length) return;
+  const plans = episodePlans.value;
+  if (!plans.length) return;
+  pausePlayback();
+  exportController = new AbortController();
+  exporting.value = true;
+  exportError.value = "";
+  noticeMessage.value = "";
+  exportPercent.value = 0;
+  episodeState.value = { running: true, completed: 0, total: plans.length, current: 1, failed: false };
+  const frozenProject = clone(project.value);
+  const dims = exportDimensions.value;
+  try {
+    for (let index = 0; index < plans.length; index += 1) {
+      episodeState.value.current = index + 1;
+      exportPercent.value = 0;
+      const slices = plans[index].segments.map(segment => segment.clip);
+      await exportSequence(slices, frozenProject, dims, { kind: "episode", episodeIndex: index, episodeCount: plans.length, audioOffset: plans[index].start });
+      episodeState.value.completed = index + 1;
+    }
+    exportPercent.value = 100;
+    showExports.value = true;
+    noticeMessage.value = `已按每集 ${project.value.episodeSeconds} 秒导出 ${plans.length} 集；各集文件已保留在导出记录。video 端口只更新整片导出。`;
+  } catch (cause) {
+    episodeState.value.failed = true;
+    if (exportController.signal.aborted) {
+      noticeMessage.value = `已取消分集导出；已完成 ${episodeState.value.completed}/${plans.length} 集，未完成的文件不会列为成片。`;
+    } else {
+      exportError.value = `分集导出未完成（第 ${episodeState.value.current}/${plans.length} 集）：${describeExportError(cause)}`;
+    }
+  } finally {
+    exportController = null;
+    exporting.value = false;
+    episodeState.value.running = false;
+    exportPercent.value = 0;
+    if (episodeState.value.completed > 0) showExports.value = true;
   }
 }
 
@@ -1543,6 +2396,7 @@ async function initialize() {
     }
   }
   project.value = normalizeProject(raw);
+  episodeTargetInput.value = project.value.episodeSeconds;
   selectedClipId.value = project.value.clips[0]?.id || "";
   node.data.studioProject = clone(project.value);
   if (loadedFromCanvas) {
@@ -1575,6 +2429,7 @@ onMounted(() => { void initialize().catch(cause => { errorMessage.value = `无�
 onBeforeUnmount(() => {
   pausePlayback();
   cancelExport();
+  if (aiController) aiController.abort();
   stopTrimDrag();
   if (saveTimer) clearTimeout(saveTimer);
   for (const url of objectUrls.values()) URL.revokeObjectURL(url);
@@ -1632,7 +2487,7 @@ h1 { margin: 0; font: 700 27px/1.05 Georgia, "Times New Roman", serif; letter-sp
 .updateCopy strong { font-size: 12px; color: #ffe5c4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .updateCopy span { font-size: 11px; color: #afbec0; }
 .updateActions { flex: none; }
-.materialPanel { position: absolute; z-index: 20; left: 24px; right: 24px; top: 150px; max-height: 330px; display: flex; flex-direction: column; border-radius: 12px; background: #152630; border: 1px solid rgba(142,204,210,0.32); box-shadow: 0 22px 50px rgba(0,0,0,0.55), 0 0 0 1px rgba(0,0,0,0.3); overflow: hidden; }
+.materialPanel { position: absolute; z-index: 20; left: 24px; right: 24px; top: 150px; max-height: 392px; display: flex; flex-direction: column; border-radius: 12px; background: #152630; border: 1px solid rgba(142,204,210,0.32); box-shadow: 0 22px 50px rgba(0,0,0,0.55), 0 0 0 1px rgba(0,0,0,0.3); overflow: hidden; }
 .materialHeader { display: flex; justify-content: space-between; align-items: center; padding: 13px 16px 11px; border-bottom: 1px solid var(--line); background: linear-gradient(90deg, rgba(98,215,189,0.09), transparent 55%); }
 .materialHeader h3 { margin: 3px 0 0; font-family: Georgia, "SimSun", serif; font-size: 18px; font-weight: 500; }
 .scanNote { font-size: 11px; color: var(--muted); }
@@ -1768,7 +2623,141 @@ h1 { margin: 0; font: 700 27px/1.05 Georgia, "Times New Roman", serif; letter-sp
 .exportButton b { font-size: 17px; font-weight: 400; }
 .exportProgressTrack { position: absolute; inset: auto 0 0 0; height: 3px; background: rgba(48,26,8,0.16); }
 .exportProgressTrack i { display: block; height: 100%; background: #4d3214; transition: width 0.2s linear; }
-.exportError { position: absolute; left: 24px; right: 24px; bottom: 69px; z-index: 5; padding: 7px 12px; border-radius: 7px; background: #54252b; border: 1px solid #a64d55; color: #ffd2d3; font-size: 11px; box-shadow: 0 6px 16px rgba(0,0,0,0.3); }
+.btnOn { color: #e4fff8; background: rgba(98,215,189,0.15); border-color: rgba(98,215,189,0.5); box-shadow: inset 0 0 0 1px rgba(98,215,189,0.08); }
+.btnAi { border-color: rgba(255,179,90,0.3); color: #ffdbad; background: rgba(255,179,90,0.055); }
+.aiSpark { color: var(--accent); font-size: 13px; text-shadow: 0 0 12px rgba(255,179,90,0.4); }
+.tabGlyph { font-size: 12px; opacity: 0.9; }
+.sourceTop { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: #10212b; }
+.sourceTabs { display: flex; align-items: center; gap: 6px; }
+.sourceTabs button { display: inline-flex; align-items: center; gap: 6px; height: 31px; padding: 0 11px; border: 1px solid transparent; border-radius: 7px; color: #84a3aa; font-size: 11px; font-weight: 600; }
+.sourceTabs button:hover { color: #d6efea; background: rgba(136,177,188,0.08); }
+.sourceTabs button.active { color: #ffe9c9; border-color: rgba(255,179,90,0.28); background: rgba(255,179,90,0.1); }
+.sourceTabs button em { min-width: 18px; display: inline-grid; place-items: center; height: 17px; padding: 0 4px; border-radius: 9px; background: rgba(139,184,194,0.13); color: #b8d0d0; font: 10px Consolas, monospace; font-style: normal; }
+.sourceTabs button.active em { background: rgba(255,179,90,0.19); color: #ffd5a0; }
+.canvasTopline { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 14px 8px; border-bottom: 1px solid rgba(139,184,194,0.09); background: linear-gradient(90deg, rgba(98,215,189,0.055), transparent 67%); }
+.canvasIntro { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.canvasIntro .eyebrow { font-size: 8px; color: #53b8a2; letter-spacing: 0.16em; }
+.canvasIntro small { color: #85a2a8; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvasTools { flex: none; display: flex; align-items: center; gap: 5px; }
+.canvasBody { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.canvasPreview { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid rgba(139,184,194,0.11); background: rgba(8,18,24,0.38); }
+.canvasPreviewScreen { display: grid; place-items: center; width: 96px; height: 54px; flex: none; overflow: hidden; border-radius: 6px; border: 1px solid rgba(139,184,194,0.2); background: #050b10; }
+.canvasPreviewScreen video { width: 100%; height: 100%; display: block; object-fit: contain; }
+.canvasAudioGlyph { color: var(--teal); font-size: 23px; }
+.canvasPreviewCopy { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.canvasPreviewCopy .eyebrow { color: #85a3aa; font-size: 8px; letter-spacing: 0.13em; }
+.canvasPreviewCopy strong { color: #e2f2ee; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvasPreviewCopy small { color: #7f9ca3; font-size: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvasPreview audio { flex: none; width: 155px; height: 27px; }
+.canvasColumns { display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; flex: 1; min-height: 0; padding: 8px 14px 11px; }
+.canvasColumns.hasAudio { grid-template-columns: minmax(0,1.5fr) minmax(0,1fr); }
+.canvasColumn { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-radius: 8px; border: 1px solid rgba(139,184,194,0.12); background: rgba(8,18,24,0.31); overflow: hidden; }
+.canvasColumn header { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex: none; padding: 6px 9px; border-bottom: 1px solid rgba(139,184,194,0.1); color: #a9c5ca; font-size: 10px; letter-spacing: 0.035em; }
+.canvasColumn header b { color: var(--accent); font-size: 9px; }
+.canvasColumn header em { font: 9px Consolas, monospace; color: #91afb3; font-style: normal; }
+.canvasColumnAudio header b { color: var(--teal); }
+.canvasColumnAudio header { color: #9fc9c0; }
+.canvasScroll { overflow-y: auto; min-height: 0; padding: 5px; display: flex; flex-direction: column; gap: 4px; max-height: 194px; overscroll-behavior: contain; }
+.canvasColumnEmpty { padding: 22px 8px; color: #6f8c93; font-size: 10px; text-align: center; }
+.canvasCandidate { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 5px 6px; border: 1px solid transparent; border-radius: 6px; background: rgba(19,39,50,0.56); }
+.canvasCandidate.checked { border-color: rgba(255,179,90,0.28); background: rgba(255,179,90,0.065); }
+.canvasCandidate.existing { opacity: 0.62; }
+.canvasCandidate.previewing { box-shadow: inset 2px 0 0 var(--teal); }
+.canvasCandidate label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; cursor: pointer; }
+.canvasCandidate input[type="checkbox"] { flex: none; width: 12px; height: 12px; accent-color: var(--accent); margin: 0; cursor: pointer; }
+.canvasGlyph { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 5px; color: var(--accent); background: rgba(255,179,90,0.11); font-size: 8px; }
+.canvasGlyph.audio { color: var(--teal); background: rgba(98,215,189,0.12); font-size: 11px; }
+.canvasCopy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.canvasCopy strong { color: #d6e9e5; font-size: 10px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvasCopy small { color: #728f97; font-size: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvasPeek { flex: none; padding: 3px 6px; border-radius: 4px; color: #9cbfbc; background: rgba(136,177,188,0.08); font-size: 9px; }
+.canvasPeek:hover:not(:disabled) { color: #e0fff5; background: rgba(98,215,189,0.16); }
+.canvasUsed { flex: none; padding: 2px 5px; border: 1px solid rgba(98,215,189,0.2); border-radius: 4px; color: #86bcb1; font-size: 8px; white-space: nowrap; }
+.aiPanel { position: absolute; z-index: 24; left: 24px; right: 24px; top: 150px; bottom: 98px; display: flex; flex-direction: column; border-radius: 12px; background: #12232d; border: 1px solid rgba(255,179,90,0.3); box-shadow: 0 22px 54px rgba(0,0,0,0.58), 0 0 0 1px rgba(0,0,0,0.3); overflow: hidden; }
+.aiHeader { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex: none; padding: 9px 13px; border-bottom: 1px solid var(--line); background: linear-gradient(90deg, rgba(255,179,90,0.1), rgba(98,215,189,0.035) 62%, transparent); }
+.aiTitle { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.aiMark { display: grid; place-items: center; width: 29px; height: 29px; flex: none; border-radius: 8px; background: linear-gradient(135deg, rgba(255,179,90,0.25), rgba(98,215,189,0.08)); border: 1px solid rgba(255,179,90,0.29); color: var(--accent); font-size: 16px; }
+.aiTitle .eyebrow { display: block; font-size: 8px; color: #c99663; letter-spacing: 0.16em; }
+.aiTitle h3 { margin: 1px 0 0; color: #eef8f3; font: 500 17px/1.1 Georgia, "SimSun", serif; }
+.aiScope { margin-left: 4px; padding: 3px 7px; border-radius: 10px; border: 1px solid rgba(98,215,189,0.22); color: #97c8bc; background: rgba(98,215,189,0.05); font-size: 9px; white-space: nowrap; }
+.aiHeaderTools { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.aiModelSelect { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.aiModelSelect span { color: #88a2a9; font-size: 9px; white-space: nowrap; }
+.aiModelSelect select { max-width: 215px; height: 27px; padding: 0 6px; border: 1px solid rgba(139,184,194,0.24); border-radius: 5px; outline: none; background: #0b1922; color: #d5e9e3; font-size: 10px; }
+.aiModelSelect select:focus { border-color: rgba(255,179,90,0.5); }
+.aiBody { display: grid; grid-template-columns: minmax(0,1fr) 258px; flex: 1; min-height: 0; }
+.aiConversation { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--line); }
+.aiChat { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; overflow-y: auto; padding: 10px 13px; overscroll-behavior: contain; }
+.aiTurn { display: flex; align-items: flex-start; gap: 7px; min-width: 0; }
+.aiTurn.role-user { flex-direction: row-reverse; }
+.aiRole { flex: none; width: 26px; padding: 2px 0; border-radius: 5px; text-align: center; color: #e5b885; background: rgba(255,179,90,0.11); font-size: 9px; font-weight: 700; }
+.role-user .aiRole { color: #102a26; background: rgba(98,215,189,0.8); }
+.role-note .aiRole { color: #a8c7c3; background: rgba(139,184,194,0.15); }
+.aiBubble { max-width: calc(100% - 38px); padding: 6px 9px; border-radius: 4px 9px 9px 9px; border: 1px solid rgba(139,184,194,0.12); background: rgba(8,18,24,0.55); color: #c6dadd; font-size: 11px; line-height: 1.56; }
+.role-user .aiBubble { border-radius: 9px 4px 9px 9px; border-color: rgba(98,215,189,0.19); background: rgba(98,215,189,0.08); color: #def1eb; }
+.role-note .aiBubble { border-color: rgba(98,215,189,0.2); background: rgba(98,215,189,0.055); color: #b5d7ce; font-size: 10px; }
+.aiBubble p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.aiBubble .aiNotice { display: flex; align-items: center; gap: 6px; color: #8faeb2; font-size: 10px; }
+.aiPulse { display: inline-block; width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--teal); animation: pulse 1.1s ease-in-out infinite; }
+.aiComposer { flex: none; padding: 8px 11px 9px; border-top: 1px solid var(--line); background: rgba(8,18,24,0.38); }
+.aiComposer textarea { display: block; width: 100%; min-height: 45px; max-height: 96px; resize: vertical; padding: 6px 8px; outline: none; border: 1px solid rgba(139,184,194,0.22); border-radius: 7px; background: #0a1922; color: #e4f1ed; font: 11px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif; }
+.aiComposer textarea:focus { border-color: rgba(255,179,90,0.55); box-shadow: 0 0 0 2px rgba(255,179,90,0.08); }
+.aiComposer textarea::placeholder { color: #66828b; }
+.aiComposerFoot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 5px; }
+.aiComposerFoot > span { min-width: 0; color: #7f9ca3; font-size: 9px; line-height: 1.35; }
+.aiComposerFoot > div { display: flex; align-items: center; gap: 5px; flex: none; }
+.aiActionPane { display: flex; flex-direction: column; gap: 9px; min-width: 0; overflow-y: auto; padding: 10px 11px; background: rgba(8,18,24,0.23); overscroll-behavior: contain; }
+.aiGuide ol { display: flex; flex-direction: column; gap: 6px; margin: 7px 0 0; padding: 0; list-style: none; }
+.aiGuide li { display: flex; flex-direction: column; gap: 1px; padding-left: 8px; border-left: 2px solid rgba(98,215,189,0.27); }
+.aiGuide li b { color: #d1ebe4; font-size: 10px; }
+.aiGuide li span { color: #7f9ca3; font-size: 9px; line-height: 1.4; }
+.aiProposal, .aiUndo { padding: 8px 9px; border-radius: 8px; border: 1px solid rgba(255,179,90,0.27); background: rgba(255,179,90,0.05); }
+.aiProposalHead strong { display: block; margin-top: 3px; color: #ffdfb7; font-size: 12px; line-height: 1.4; }
+.aiProposalHead p { margin: 5px 0 0; color: #bfcece; font-size: 10px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.aiProposal dl { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 0; }
+.aiProposal dl div { display: flex; gap: 6px; min-width: 0; font-size: 10px; line-height: 1.4; }
+.aiProposal dt { flex: none; width: 47px; color: #8ba8ae; }
+.aiProposal dd { margin: 0; min-width: 0; color: #d3e4df; overflow-wrap: anywhere; }
+.aiProposal small { display: block; margin-top: 6px; color: #8aa5ab; font-size: 9px; line-height: 1.45; }
+.aiProposalActions { display: flex; gap: 6px; margin-top: 8px; }
+.aiProposalIdle { border-style: dashed; border-color: rgba(139,184,194,0.23); background: rgba(139,184,194,0.025); }
+.aiProposalIdle p { margin: 5px 0 0; color: #91acb2; font-size: 10px; line-height: 1.55; }
+.aiWarning { margin: 6px 0 0 !important; padding: 5px 7px; border-radius: 5px; border: 1px solid rgba(255,111,115,0.27); background: rgba(255,111,115,0.09); color: #ffc1c3 !important; font-size: 10px; line-height: 1.45 !important; white-space: normal !important; }
+.aiUndo { border-color: rgba(98,215,189,0.22); background: rgba(98,215,189,0.035); }
+.aiUndo p { margin: 4px 0; color: #c8e4dd; font-size: 10px; line-height: 1.4; }
+.aiUndo small { display: block; margin-top: 5px; color: #8aa5ab; font-size: 9px; line-height: 1.45; }
+.exportsPanel { position: absolute; z-index: 21; left: 24px; right: 24px; top: 150px; max-height: 365px; display: flex; flex-direction: column; border-radius: 12px; background: #142630; border: 1px solid rgba(98,215,189,0.3); box-shadow: 0 22px 50px rgba(0,0,0,0.55), 0 0 0 1px rgba(0,0,0,0.3); overflow: hidden; }
+.exportsHeader { display: flex; justify-content: space-between; align-items: center; flex: none; gap: 12px; padding: 10px 14px 9px; border-bottom: 1px solid var(--line); background: linear-gradient(90deg, rgba(98,215,189,0.09), transparent 55%); }
+.exportsHeader h3 { margin: 2px 0 0; font: 500 18px Georgia, "SimSun", serif; }
+.exportsHeadMeta { display: flex; align-items: center; gap: 9px; color: #88a6aa; font-size: 10px; }
+.exportsList { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; padding: 9px 14px 12px; overscroll-behavior: contain; }
+.exportRecord { display: grid; grid-template-columns: 27px minmax(0,1fr) auto; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid rgba(139,184,194,0.13); border-radius: 7px; background: rgba(8,18,24,0.35); }
+.exportOrdinal { color: #56747c; font: 10px Consolas, monospace; }
+.exportRecordMain { min-width: 0; }
+.exportRecordTitle { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.exportKind { flex: none; padding: 2px 5px; border: 1px solid rgba(255,179,90,0.26); border-radius: 4px; color: #f3c284; background: rgba(255,179,90,0.1); font-size: 8px; font-weight: 700; }
+.exportKind.episode { border-color: rgba(98,215,189,0.25); color: #8fd9c8; background: rgba(98,215,189,0.08); }
+.exportRecordTitle strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d8eae5; font-size: 11px; font-weight: 600; }
+.exportRecordMain small { display: block; margin: 2px 0; color: #84a1a7; font-size: 9px; }
+.exportRecordPath { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #638189; font: 9px Consolas, monospace; }
+.exportRecordMode { max-width: 108px; color: #9ebdb9; font-size: 9px; line-height: 1.4; text-align: right; }
+.materialEmpty strong, .materialEmpty span { display: block; }
+.materialEmpty strong { margin-bottom: 5px; color: #b9d2d4; font-size: 12px; font-weight: 600; }
+.materialEmpty span { line-height: 1.55; }
+.exportDock { flex-wrap: wrap; gap: 8px 12px; padding: 10px 24px 11px; }
+.exportCopy { flex: 1 1 175px; }
+.exportButton { min-width: 108px; height: 34px; padding: 0 12px; font-size: 10px; }
+.exportEpisodes { color: #0b201d; background: linear-gradient(135deg, #77e2c8, #5cbbb7); box-shadow: 0 6px 18px rgba(98,215,189,0.13); }
+.exportEpisodes:hover:not(:disabled) { background: linear-gradient(135deg, #9af0da, #71d2cf); }
+.exportHistoryButton { flex: none; height: 34px; padding: 0 9px; font-size: 10px; }
+.exportDock .btnDangerGhost { height: 30px; padding: 0 8px; font-size: 10px; }
+.episodeSetting { display: flex; align-items: center; gap: 6px; flex: none; color: #a6c3c9; font-size: 10px; white-space: nowrap; }
+.episodeInputWrap { display: inline-flex; align-items: center; height: 29px; padding: 0 6px; border: 1px solid rgba(139,184,194,0.25); border-radius: 6px; background: #0b1922; }
+.episodeInputWrap input { width: 51px; outline: none; border: 0; background: transparent; color: #ffe1b4; font: 11px Consolas, monospace; text-align: right; }
+.episodeInputWrap i { margin-left: 3px; color: #87a3a8; font-size: 9px; font-style: normal; }
+.episodeSetting small { max-width: 170px; overflow: hidden; text-overflow: ellipsis; color: #86a5a8; font-size: 9px; }
+.exportStatus { flex-basis: 100%; color: #8fcabb; font-size: 9px; line-height: 1.4; }
+.exportError { position: static; flex-basis: 100%; padding: 6px 10px; border-radius: 6px; background: #54252b; border: 1px solid #a64d55; color: #ffd2d3; font-size: 10px; box-shadow: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
 </style>
