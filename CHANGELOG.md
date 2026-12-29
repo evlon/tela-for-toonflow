@@ -8,6 +8,12 @@
 - Clear the previous preview/export notice when a new export starts, so a stale cancellation or success message cannot sit beside a new progress indicator. This was found by real cancellation and long-export runs.
 - Verified in the installed Toonflow desktop node on Windows 11. Real runs covered corrupt and missing frozen inputs, invalid video and audio probes, cancellation with no partial `film-` file or leftover `ffmpeg` process, recovery, and a complete 95.37-second three-clip synthetic export. The final 0.1.12 artifact was compared with the installed host copy and both hashes match. See `docs/verification.md` for measurements and limits. Pointer dragging of cards or trim handles, concurrent exports, disk-full/permission failures and artificial missing-codec/filter failures were not made acceptance claims.
 
+## 1.5.0-dev.9 — 2026-12-29
+
+- Align provider request validation with each recipe's declared duration, resolution and aspect ratio. Optional recipes such as AnyFlow2 and Singularity V3 no longer inherit defaults that their recipe registry does not allow. Invalid duration or resolution now fails before the provider posts a task; valid ranges and the existing protocol remain unchanged. The provider reports `1.4.0-dev.3`.
+- Validate the `telaModels` action and the IDs it requires before reading or starting the model-center service. Through the installed Toonflow tool, omitting `action` still resolves to the schema default `status`, while a download request without `itemId` returns its specific error and an unknown action is rejected. Both rejections left the bridge and model-center processes unchanged.
+- Verified with a direct provider-handler matrix covering four recipes and with an isolated model-center service. The matrix recorded 64 accepted and 29 rejected cases with zero failed assertions. The isolated service was unreachable on port 28766 after each direct invalid call and could still be started and stopped explicitly. The complete installed tool package and the real `telaInstall` update were also checked in Toonflow. No new GPU generation, model download or speed claim is made for this version. See `docs/verification.md` for evidence and limits.
+
 ## 1.5.0-dev.8 — 2026-12-29
 
 - Correct the embedded model service version to 1.2.1 so the running service, model-center compatibility check and recipe readiness report agree. The AnyFlow2 recipe, provider model IDs and wire protocol are unchanged from dev.7.

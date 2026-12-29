@@ -1007,6 +1007,17 @@ async function controlModels(config: ToolConfig, cwd: string, params: any) {
   const action = String(params?.action ?? "status");
   if (action === "status") return modelServiceOverview(config, cwd);
   if (action === "stop") return stopModelService(config);
+  if (!["start", "download", "missing", "pause", "resume", "cancel", "verify"].includes(action)) {
+    throw new Error(`不支持模型中心操作：${action}`);
+  }
+  if ((action === "download" || action === "verify") && !params?.itemId) {
+    throw new Error(action === "download"
+      ? "action=download 需要 itemId；可先用 action=status 查看目录和缺失项。"
+      : "action=verify 需要 itemId。");
+  }
+  if (["pause", "resume", "cancel"].includes(action) && !params?.taskId) {
+    throw new Error(`action=${action} 需要 taskId；可先用 action=status 查看任务。`);
+  }
   const requestedSource = params?.source === "hfmirror" || params?.source === "modelscope" ? params.source : null;
   let source = requestedSource ?? "modelscope";
   let started = false;
@@ -1022,7 +1033,6 @@ async function controlModels(config: ToolConfig, cwd: string, params: any) {
   let changed: any = null;
   let message = "";
   if (action === "download") {
-    if (!params?.itemId) throw new Error("action=download 需要 itemId；可先用 action=status 查看目录和缺失项。");
     const item = (service.items as any[] | undefined)?.find(entry => entry.id === params.itemId);
     if (!item) throw new Error(`模型中心没有这个模型：${params.itemId}`);
     const available = (item.sources ?? []).map((entry: any) => entry.id);
@@ -1034,15 +1044,11 @@ async function controlModels(config: ToolConfig, cwd: string, params: any) {
     changed = await modelRequest(port, "POST", "/api/downloads/missing", { source });
  message = changed.started?.length ? `已为 ${changed.started.length} 个缺失的必需模型创建下载任务。` : "当前配置所需的模型已经齐全，没有新下载。可选文本编码器 INT8、Singularity V3 与 AnyFlow2 LoRA 不会自动下载。";
   } else if (action === "pause" || action === "resume" || action === "cancel") {
-    if (!params?.taskId) throw new Error(`action=${action} 需要 taskId；可先用 action=status 查看任务。`);
     changed = await modelRequest(port, "POST", `/api/downloads/${encodeURIComponent(params.taskId)}/${action}`, {});
     message = action === "pause" ? "已暂停，断点保留。" : action === "resume" ? "已继续下载。" : "已取消，未完成缓存已清除。";
   } else if (action === "verify") {
-    if (!params?.itemId) throw new Error("action=verify 需要 itemId。");
     changed = await modelRequest(port, "POST", "/api/verify", { itemId: params.itemId });
     message = `已开始校验 ${params.itemId}，完成后会更新状态。`;
-  } else {
-    throw new Error(`不支持模型中心操作：${action}`);
   }
   const status = await modelRequest(port, "GET", "/api/status");
   return { ...summarizeModelService(status), serviceStarted: started, changedTask: changed?.task ? { id: changed.task.id, itemId: changed.task.itemId, status: changed.task.status } : undefined, message };

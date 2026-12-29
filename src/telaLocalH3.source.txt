@@ -133,16 +133,24 @@ function validateRequest(request) {
     throw new Error("当前模型没有开放额外参数（other）。");
   }
 
-  const duration = request.duration === undefined ? 5 : request.duration;
+  const duration = request.duration === undefined
+    ? (spec.durations.includes(5) ? 5 : spec.durations[0])
+    : request.duration;
   if (typeof duration !== "number" || !Number.isInteger(duration) || duration < 4 || duration > 15) {
     throw new Error("视频时长只支持 4–15 秒的整数。");
   }
+  if (!spec.durations.includes(duration)) {
+    throw new Error("Tela 配方「" + spec.label + "」的视频时长只支持 " + spec.durations.join("、") + " 秒。");
+  }
   const resolution = request.resolution === undefined
-    ? "480p"
+    ? (spec.resolutions.includes("480p") ? "480p" : spec.resolutions[0])
     : typeof request.resolution === "string" ? request.resolution.trim().toLowerCase() : request.resolution;
   if (resolution !== "480p" && resolution !== "768p") throw new Error("清晰度只支持 480p 或 768p。");
+  if (!spec.resolutions.includes(resolution)) {
+    throw new Error("Tela 配方「" + spec.label + "」的清晰度只支持 " + spec.resolutions.join("、") + "。");
+  }
   const ratio = request.ratio === undefined
-    ? "16:9"
+    ? (spec.ratios.includes("16:9") ? "16:9" : spec.ratios[0])
     : typeof request.ratio === "string" ? request.ratio.trim() : request.ratio;
   if (!spec.ratios.includes(ratio)) throw new Error("画面比例只支持 " + spec.ratios.join("、") + "。");
 
@@ -305,7 +313,7 @@ function mediaTaskFailed(message) {
 export default {
   id: "telaLocalH3",
   label: "本地 Tela · MiniMax H3（Turbo8 / Ref2VA / V3）",
-  version: "1.4.0-dev.2",
+  version: "1.4.0-dev.3",
   readme: "## 本地 Tela · MiniMax H3（Turbo8 / Ref2VA / Singularity V3）\n\n用这台电脑上的 Tela v0.6.1 推理引擎生成**带原生音频**的视频。只把提示词、参考图片、参考视频或参考音频发给 `127.0.0.1` 上的 Tela HTTP 服务；需要先由 `telaForToonflow` 工具插件执行 `telaStart`。原有 ComfyUI 供应商不受影响。\n\n### 三个模型\n\n| 模型 | 用途 | 输入 |\n| --- | --- | --- |\n| **MiniMax H3 Turbo8（带原生音频）** | 文字生视频、首帧/尾帧生视频；FL2VA INT8 + 8 步 FL2V Turbo LoRA（Euler） | 文字、首帧、尾帧 |\n| **MiniMax H3 Ref2VA Pika6（参考主体 · 原生音频）** | 锁定参考主体；Ref2VA INT8 + Pika flex LoRA（LCM 6 步），可接受参考动作视频与独立音频参考 | 1–16 张参考图片；可另接 1 个 MP4 参考视频和/或 1 段参考音频 |\n| **MiniMax H3 Ref2VA Singularity V3（参考主体 · 原生音频）** | 独立可选的原生底座，更重视主体细节与动作；无 LoRA，Euler 25 步，生成比 Pika6 慢 | 1–16 张参考图片（按连接顺序） |\n\n三者都能选择 480p / 768p、16:9 / 9:16 / 1:1 / 4:3 / 3:4、4–15 秒，并固定生成原生音频（不能关闭）。Tela 会把所选时长换算成 17 的倍数加 5 的最近可用帧数（24 fps），所以成片实际时长可能与输入秒数略有差异。\n\n### Ref2VA 怎么用（重要）\n\n1. 在视频节点的模型里选 **MiniMax H3 Ref2VA Pika6** 或独立可选的 **MiniMax H3 Ref2VA Singularity V3**。两者都至少连接 1 张参考图片，不要选首帧或尾帧模式。**Pika6** 可在参考图片之外再连接 1 个参考视频、1 段参考音频或两者同时；只连图片时保持生成新音轨。只提供参考视频时保留视频原声；提供独立音频参考时生成新音轨，其声学特征可作为风格提示，但不保证克隆身份或台词内容。**V3** 只接受参考图片，不要给它连接视频或音频。\n2. 把角色设定图、场景图或道具图接到视频节点的**参考图片**输入；同一节点的连接顺序就是参考编号：第 1 张是 `<Picture 1>`，第 2 张是 `<Picture 2>`……最多 16 张。角色图建议用清晰的正面/多角度设定图。\n3. 在提示词中**直接写 `<Picture 1>` 等标记**，说明每张图锁定什么。Tela 不会识别 Toonflow 的 `{{ref N}}` 标记，这个适配也不会自动替换它——写了会被直接报错提示。节点可能把字符串参考附在提示词末尾，请以 `<Picture N>` 为准。\n4. 推荐完整六段式提示词（`subject_definitions`、`summary`、`retention_analysis`、`detailed_description`、`overall_soundscape`、`non_diegetic_music`）。无导演音频输入时用 `[reference generation]`；要角色说话，可在 `detailed_description` 写 `(S1)` 与 `<d>[English] ...</d>`。下面的骨架按实际参考替换尖括号内容：\n\n```text\nsubject_definitions:\n<Subject 1>: The <角色/主体> from <Picture 1>, with <只描述需要锁定的外观>。\n<Subject 2>: <要保留的场景、道具或属性> from <Picture 2>.\n\nsummary:\n[reference generation] A <shot size> shot of <Subject 1> <doing what>, <where, when, lighting>.\n\nretention_analysis:\n<Subject 1>: fully_preserved from <Picture 1>.\n<Subject 2>: partially_preserved from <Picture 2>.\n\ndetailed_description:\n[Shot 1] <camera, composition, action, environment>. (S1) <dialogue if any> <d>[English] <spoken line></d>\n\noverall_soundscape:\n<ambient sound and diegetic action sounds>.\n\nnon_diegetic_music:\n<music or N/A>.\n```\n\n每个参考都应在 `subject_definitions` 中点名；只借风格、光影或局部特征时改用 `partially_preserved` / `attribute_transfer`，不要一律写 `fully_preserved`。参考图会先缩到最长边约 0.92 百万像素（只缩小不放大）再送给模型。参考越多、参考图越大通常越慢；16 GB 显存建议先用 1–3 张关键参考、480p 或 768p 做测试。\n\n### 画面尺寸\n\n| 档位 | 16:9 | 9:16 | 1:1 | 4:3 | 3:4 |\n| --- | --- | --- | --- | --- | --- |\n| 480p | 864×480 | 480×864 | 480×480 | 640×480 | 480×640 |\n| 768p | 1376×768 | 768×1376 | 768×768 | 1024×768 | 768×1024 |\n\n### RTX 5060 Ti 16GB 本机参考数据\n\n- **FL2VA Turbo8**：768p、5 秒、124 帧。Tela CLI 冷启动约 204 秒；经 Toonflow 调用（服务已预加载、提示词命中前缀缓存）Tela 记录 157.3 秒，显存峰值约 13.57 GiB。此前在 Toonflow 经 ComfyUI + 8 步 Turbo 的同规格生成约 528.5 秒。\n- **Ref2VA Pika6**：480p、16:9、4 秒、两张参考图，成片 864×480、24 fps、107 帧、4.458 秒；官方 CLI 65.1 秒，冷加载 8.7 秒，新提示词文本编码约 6 秒，日志显存峰值 13.43 GiB。INT8 底座配合 Pika LoRA `:1.0:fold`、LCM、CFG 1.0、6 步、shift 12/3 和七点 knots。第一次 57.0 秒是相同提示词命中缓存，不代表每条都这么快。\n\n每次请求都会显式指定模型、LoRA（先清空旧 LoRA，再挂当前模型的 Turbo8 或 Pika6；Singularity V3 显式不挂 LoRA）、采样器、步数、CFG、shift，并在旧配方需要时传入 knots，所以同一个 Tela 服务里可以在三个模型间切换；首次切到某个模型或首次生成长视频会包含加载/编译时间。以上是旧模型的单条实测，不是对所有提示词或 V3 的性能承诺。Singularity V3 需在 Tela 模型中心单独下载并校验；不下载它不影响 Turbo8 与 Pika6。\n\n### 边界\n\n- Ref2VA 至少需要 1 张参考图片。**Pika6** 支持参考图片，以及可选的 1 个 MP4 参考视频和/或 1 段独立参考音频；仅有参考视频时保留原声，有独立音频参考时生成新音轨。**Singularity V3** 只支持参考图片。两者都不支持首帧或尾帧与参考图混用、水印控制、自定义额外参数或分段多镜头；`generateAudio: false` 会被拒绝。参考视频只传递动作与画面线索，不保证逐帧复制；独立音频参考是声学风格提示，不保证克隆音色或逐字复述。\n- 该 H3 权重自带合成音频能力；音频内容、时长以模型实际输出为准。画面、声音与肖像权等请遵守 Tela 与各模型权重许可及当地法规。\n- 任务最长等待 90 分钟；取消或超时会尽力向本地兼容桥发送 `DELETE /v1/tasks/{任务}` 取消。若 Tela 已进入不可取消阶段，服务会返回冲突，需用 `telaLogs` 查状态。\n- 提示词与模型说明见 Tela 官方文档；本供应商不自带 Tela 程序或权重。\n",
   rules: [],
   models: __PROVIDER_MODELS__,
