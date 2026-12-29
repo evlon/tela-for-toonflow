@@ -1,5 +1,9 @@
 # Changelog
 
+## Tela Studio 0.1.20 — 2026-12-29
+
+- Fix the “采集所选” button in the canvas-node panel. A direct click handler passed the click event as the ordered-ID list, so collection failed before freezing any source with “object is not iterable”. The button now calls the collection action with no arguments; manual collection keeps the selected candidate order, and AI proposal collection still passes its explicit ordered IDs. No model, project data or export behavior changed.
+
 ## Tela Studio 0.1.19 — 2026-12-29
 
 - Correct localized canvas output type recognition: a Chinese video label is recognized as video and Chinese audio labels are recognized as audio. English `VIDEO`/`AUDIO` types and file-extension inference were already used by the tested provider nodes. This is a follow-up to the installed 0.1.18 build below; no layout or export behavior changed.

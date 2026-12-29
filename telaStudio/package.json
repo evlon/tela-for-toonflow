@@ -1,6 +1,6 @@
 {
   "name": "telaStudio",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "private": true,
   "type": "module",
   "description": "Toonflow canvas node for collecting canvas outputs, reviewing an editable timeline, proposing selections with a host-configured AI model, and exporting films or episodes by target duration."

@@ -94,7 +94,7 @@
             <div class="canvasTools">
               <button class="btn btnTiny" :disabled="!selectableCanvasVideos.length || canvasImporting || exporting" @click="toggleAllCanvasCandidates(!allCanvasSelected)">{{ allCanvasSelected ? '取消全选' : '全选视频' }}</button>
               <button class="btn btnTiny" :disabled="canvasScanning || canvasImporting || exporting" @click="scanCanvas(true)">{{ canvasScanning ? '扫描中…' : '刷新画布' }}</button>
-              <button class="btn btnTiny btnAccent" :disabled="canvasScanning || canvasImporting || exporting || !selectedCanvasCount" @click="importSelectedCanvas">{{ canvasImporting ? '正在冻结…' : `采集所选${selectedCanvasCount ? ` (${selectedCanvasCount})` : ''}` }}</button>
+              <button class="btn btnTiny btnAccent" :disabled="canvasScanning || canvasImporting || exporting || !selectedCanvasCount" @click="importSelectedCanvas()">{{ canvasImporting ? '正在冻结…' : `采集所选${selectedCanvasCount ? ` (${selectedCanvasCount})` : ''}` }}</button>
             </div>
           </div>
 
