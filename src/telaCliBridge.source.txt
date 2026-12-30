@@ -13,8 +13,9 @@ if (!RECIPE_REGISTRY_DATA || RECIPE_REGISTRY_DATA.schemaVersion !== 1 || !Array.
   process.exit(2);
 }
 const RECIPES = new Map(RECIPE_REGISTRY_DATA.recipes.map(recipe => [recipe.id, recipe]));
-const BRIDGE_VERSION = "0.9.0";
+const BRIDGE_VERSION = "1.0.0";
 const PROTOCOL_VERSION = 2;
+const SEAM_SERVICE_VERSION = "1.0.0";
 const FPS = 24;
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 64 * 1024 * 1024;
@@ -25,6 +26,19 @@ const DIMENSIONS = {
   "768p": { "16:9": [1376, 768], "9:16": [768, 1376], "1:1": [768, 768], "4:3": [1024, 768], "3:4": [768, 1024] },
 };
 const TASK_KEYS = new Set(["protocolVersion", "recipeId", "prompt", "seed", "durationSeconds", "resolution", "aspectRatio", "generateAudio", "firstFrame", "lastFrame", "references", "referenceVideos", "referenceAudios"]);
+const SEAM_RECIPE_ID = "tela-seam-fl2va-turbo8-v1";
+const SEAM_KEYS = new Set(["recipeId", "promptA", "promptB", "seedA", "seedB"]);
+const SEAM_RECIPE = {
+  id: SEAM_RECIPE_ID,
+  checkpoint: "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+  lora: "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+  knots: "1.0,0.976744,0.947368,0.909091,0.857143,0.782609,0.666667,0.461538,0.0",
+  framesA: 39,
+  framesB: 56,
+  fps: FPS,
+  size: "864x480",
+  maxPromptChars: 4000,
+};
 
 const flags = {};
 for (let i = 2; i < process.argv.length; i += 2) flags[process.argv[i].replace(/^--/, "")] = process.argv[i + 1];
@@ -248,6 +262,235 @@ const jobs = new Map();
 const queue = [];
 let active = null;
 let stopping = false;
+const seamJobs = new Map();
+let activeSeam = null;
+
+function seamError(message, status = 400) { const error = new Error(message); error.status = status; return error; }
+function seamOriginAllowed(origin) {
+  if (!origin) return "*";
+  if (origin === "null" || /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(origin)) return origin;
+  return null;
+}
+function sendSeamJson(origin, res, status, body) {
+  const data = Buffer.from(JSON.stringify(body));
+  const headers = { "Content-Type": "application/json; charset=utf-8", "Content-Length": data.length, "Cache-Control": "no-store", Vary: "Origin" };
+  if (origin) headers["Access-Control-Allow-Origin"] = origin;
+  res.writeHead(status, headers);
+  res.end(data);
+}
+function seamInputFiles() {
+  const checkpoint = [path.join(modelsDir, "diffusion_models", SEAM_RECIPE.checkpoint), path.join(modelsDir, SEAM_RECIPE.checkpoint)].find(file => fs.existsSync(file));
+  const lora = path.join(modelsDir, "loras", SEAM_RECIPE.lora);
+  const textName = textQuant === "int8" ? "qwen3vl_32b_minimax_h3_int8_convrot.safetensors" : "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors";
+  const text = path.join(modelsDir, "text_encoders", textName);
+  const videoVae = path.join(modelsDir, "vae", "minimax_h3_video_vae_int8_convrot.safetensors");
+  const audioVae = path.join(modelsDir, "vae", "minimax_h3_audio_vae_fp32.safetensors");
+  return { checkpoint, lora, text, videoVae, audioVae };
+}
+function seamReadiness() {
+  const files = seamInputFiles();
+  const blockers = [];
+  if (!files.checkpoint) blockers.push(`缺少 FL2VA INT8 底座：${SEAM_RECIPE.checkpoint}`);
+  if (!fs.existsSync(files.lora)) blockers.push(`缺少 Turbo8 LoRA：${SEAM_RECIPE.lora}`);
+  if (textQuant !== "auto" && !fs.existsSync(files.text)) blockers.push(`缺少文本编码器：${path.basename(files.text)}`);
+  if (!fs.existsSync(files.videoVae)) blockers.push("缺少视频 VAE：minimax_h3_video_vae_int8_convrot.safetensors");
+  if (!fs.existsSync(files.audioVae)) blockers.push("缺少音频 VAE：minimax_h3_audio_vae_fp32.safetensors");
+  if (!fs.existsSync(exe)) blockers.push("找不到 Tela 执行文件");
+  if (!ffmpegDir || !fs.existsSync(path.join(ffmpegDir, "ffmpeg.exe"))) blockers.push("找不到 Toonflow 配置的 FFmpeg");
+  return { ready: blockers.length === 0, blockers, textQuant };
+}
+function seamJobState(job) {
+  const end = job.completedAt ?? Date.now();
+  return {
+    schemaVersion: 1, id: job.id, recipeId: job.recipeId, status: job.status, phase: job.phase, progress: job.progress,
+    seedA: job.seedA, seedB: job.seedB, framesA: job.framesA, framesB: job.framesB, fps: job.fps,
+    createdAt: iso(job.createdAt), startedAt: iso(job.startedAt), completedAt: iso(job.completedAt),
+    elapsedMs: job.startedAt ? end - job.startedAt : null, error: job.error || null,
+    promptSha256: { a: job.promptHashA, b: job.promptHashB }, output: job.output || null,
+  };
+}
+function writeSeamState(job) {
+  try {
+    const target = path.join(job.dir, "job.json");
+    const temporary = target + ".tmp";
+    fs.writeFileSync(temporary, JSON.stringify(seamJobState(job), null, 2) + "\n", "utf8");
+    fs.renameSync(temporary, target);
+  } catch (error) { log(`seam state write failed job=${job.id}: ${error?.message ?? error}`); }
+}
+function seamManifest(job) {
+  return {
+    ...seamJobState(job), kind: "tela-seam-job", createdAtLocal: new Date(job.createdAt).toISOString(),
+    recipe: { id: job.recipeId, checkpoint: SEAM_RECIPE.checkpoint, lora: SEAM_RECIPE.lora, strength: 1.0, apply: "fold", sampler: "euler", steps: 8, cfg: 1.0, shift: "6/3", knots: SEAM_RECIPE.knots, size: SEAM_RECIPE.size, quant: { dit: "int8", text: textQuant, videoDecoder: "int8" }, spark },
+    prompts: { a: job.promptA, b: job.promptB },
+    continuation: { fromLatent: "base.safetensors", overlapFrames: SEAM_RECIPE.framesA, continuedLatentFrames: SEAM_RECIPE.framesB, newFrames: SEAM_RECIPE.framesB - SEAM_RECIPE.framesA, finalVideoFrames: SEAM_RECIPE.framesB },
+    outputs: { video: "final.mp4", baseLatent: "base.safetensors", continuedLatent: "continued.safetensors" },
+  };
+}
+function validateSeamRequest(request) {
+  if (!request || typeof request !== "object" || Array.isArray(request)) throw seamError("续拍请求必须是 JSON 对象");
+  const unknown = Object.keys(request).filter(key => !SEAM_KEYS.has(key));
+  if (unknown.length) throw seamError("续拍请求包含未声明字段：" + unknown.join("、"));
+  if (request.recipeId !== SEAM_RECIPE_ID) throw seamError("当前节点只支持配方 " + SEAM_RECIPE_ID);
+  for (const key of ["promptA", "promptB"]) {
+    const value = request[key];
+    if (typeof value !== "string" || !value.trim()) throw seamError(`${key} 必须是非空字符串`);
+    if (value.length > SEAM_RECIPE.maxPromptChars || value.includes("\0")) throw seamError(`${key} 不能超过 ${SEAM_RECIPE.maxPromptChars} 个字符或包含空字符`);
+  }
+  for (const key of ["seedA", "seedB"]) {
+    const value = request[key];
+    if (!Number.isSafeInteger(value) || value < 1 || value > 9007199254740991) throw seamError(`${key} 必须是 1 到 2^53-1 的整数`);
+  }
+  return { recipeId: request.recipeId, promptA: request.promptA.trim(), promptB: request.promptB.trim(), seedA: request.seedA, seedB: request.seedB };
+}
+function createSeamJob(validated) {
+  const readiness = seamReadiness();
+  if (!readiness.ready) throw seamError("续拍所需模型或工具不齐：" + readiness.blockers.join("；"), 503);
+  const id = "seam_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10);
+  const dir = path.join(workRoot, "seam", id);
+  fs.mkdirSync(dir, { recursive: true });
+  const promptAFile = path.join(dir, "prompt-a.txt");
+  const promptBFile = path.join(dir, "prompt-b.txt");
+  fs.writeFileSync(promptAFile, validated.promptA, "utf8");
+  fs.writeFileSync(promptBFile, validated.promptB, "utf8");
+  const createdAt = Date.now();
+  const job = {
+    ...validated, id, dir, promptAFile, promptBFile, promptHashA: sha256(validated.promptA), promptHashB: sha256(validated.promptB),
+    framesA: SEAM_RECIPE.framesA, framesB: SEAM_RECIPE.framesB, fps: SEAM_RECIPE.fps, recipeId: SEAM_RECIPE_ID,
+    baseFile: path.join(dir, "base.safetensors"), continuedFile: path.join(dir, "continued.safetensors"), outputFile: path.join(dir, "final.mp4"),
+    jobLogFile: path.join(dir, "tela-cli.log"), status: "queued", phase: "queued", progress: 0,
+    createdAt, startedAt: null, completedAt: null, child: null, killTimer: null, cancelRequested: false, error: null, output: null,
+  };
+  writeSeamState(job);
+  return job;
+}
+function seamArgs(job, phase) {
+  if (phase === "decode") {
+    return ["decode", job.baseFile, job.continuedFile, "-o", job.outputFile, "--models", modelsDir, "--quant", "vae-video-dec=int8", "--vram-budget", "auto"];
+  }
+  const continuing = phase === "continue";
+  const args = ["render", "--models", modelsDir, "--checkpoint", SEAM_RECIPE.checkpoint,
+    "--quant", "dit=int8", "--quant", `text=${textQuant}`, "--quant", "vae-video-dec=int8",
+    "--spark", spark, "--spark-min-rows", "0", "--lora", `${SEAM_RECIPE.lora}:1.0:fold`,
+    "--sampler", "euler", "--steps", "8", "--cfg", "1.0", "--shift", "6/3", "--knots", SEAM_RECIPE.knots,
+    "--size", SEAM_RECIPE.size, "--audio", "generate", "--preview", "off", "--vram-budget", "auto"];
+  if (continuing) args.push("--extend", `${job.baseFile}:${job.framesA}`, "--frames", String(job.framesB), "--seed", String(job.seedB), "--prompt", "@" + job.promptBFile);
+  else args.push("--frames", String(job.framesA), "--seed", String(job.seedA), "--prompt", "@" + job.promptAFile);
+  args.push("--decode=off", "-o", continuing ? job.continuedFile : job.baseFile);
+  return args;
+}
+function seamEnv(job) {
+  const env = { ...process.env };
+  const inheritedPath = Object.keys(env).filter(key => key.toLowerCase() === "path").map(key => env[key]).find(value => typeof value === "string") ?? "";
+  for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key];
+  env.PATH = [ffmpegDir, path.dirname(exe), inheritedPath].filter(Boolean).join(path.delimiter);
+  env.TELA_MODELS = modelsDir;
+  env.TELA_CACHE = path.join(workRoot, "seam-cache");
+  env.TELA_OUTPUT_DIR = job.dir;
+  env.COMFYUI_MODELS = "off";
+  env.HF_HUB_CACHE = "off";
+  for (const [name, key] of [["ffmpeg.exe", "TELA_FFMPEG"], ["ffprobe.exe", "TELA_FFPROBE"]]) {
+    const file = ffmpegDir ? path.join(ffmpegDir, name) : "";
+    if (file && fs.existsSync(file)) env[key] = file;
+  }
+  return env;
+}
+function runSeamStage(job, phase, progressStart, progressEnd) {
+  return new Promise((resolve, reject) => {
+    if (job.cancelRequested) return reject(seamError("cancelled", 409));
+    job.phase = phase;
+    job.progress = Math.max(job.progress, progressStart);
+    writeSeamState(job);
+    const args = seamArgs(job, phase);
+    log(`seam ${job.id} launching phase=${phase} frames=${phase === "first" ? job.framesA : job.framesB}`);
+    let child;
+    try {
+      child = spawn(exe, args, { cwd: job.dir, env: seamEnv(job), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (error) { return reject(error); }
+    job.child = child;
+    let logFd = null;
+    try { logFd = fs.openSync(job.jobLogFile, "a"); } catch {}
+    try { if (logFd !== null) fs.writeSync(logFd, `\n[seam ${iso(Date.now())}] phase=${phase}\n`); } catch {}
+    let tail = "";
+    const consume = chunk => {
+      try { if (logFd !== null) fs.writeSync(logFd, chunk); } catch {}
+      tail = (tail + chunk.toString("utf8")).slice(-6000);
+      const matches = [...tail.matchAll(/step\s+(\d+)\s*\/\s*(\d+)/gi)];
+      if (matches.length) {
+        const match = matches[matches.length - 1];
+        const step = Number(match[1]); const total = Math.max(1, Number(match[2]));
+        job.progress = Math.max(job.progress, progressStart + Math.round(step / total * (progressEnd - progressStart)));
+      }
+    };
+    child.stdout.on("data", consume);
+    child.stderr.on("data", consume);
+    child.on("error", error => { job.spawnError = String(error?.message ?? error); });
+    child.on("close", (code, signal) => {
+      try { if (logFd !== null) fs.closeSync(logFd); } catch {}
+      job.child = null;
+      if (job.killTimer) { clearTimeout(job.killTimer); job.killTimer = null; }
+      if (job.cancelRequested) return reject(seamError("cancelled", 409));
+      const target = phase === "first" ? job.baseFile : phase === "continue" ? job.continuedFile : job.outputFile;
+      let bytes = 0;
+      try { bytes = fs.statSync(target).size; } catch {}
+      if (code === 0 && bytes > 0) return resolve();
+      const useful = tail.split(/\r?\n/).map(s => s.trim()).filter(s => s && !s.startsWith("[") && !s.startsWith("clip ")).slice(-3).join(" | ");
+      let message = job.spawnError || `${phase} 阶段退出，代码 ${code}${signal ? "（" + signal + "）" : ""}`;
+      if (useful) message += "：" + useful.slice(0, 1200);
+      reject(seamError(message, 500));
+    });
+  });
+}
+function finishSeam(job, status, error) {
+  job.status = status; job.completedAt = Date.now(); job.error = error || null;
+  if (status === "completed") { job.phase = "done"; job.progress = 100; }
+  if (status === "cancelled") job.phase = "cancelled";
+  if (status === "failed" && job.phase !== "decode") job.phase = "failed";
+  writeSeamState(job);
+  log(`seam ${job.id} ${status}${error ? ": " + error : ""} elapsed_s=${((job.completedAt - job.startedAt) / 1000).toFixed(1)}`);
+}
+async function runSeam(job) {
+  activeSeam = job;
+  job.startedAt = Date.now(); job.status = "running"; job.phase = "first"; job.progress = 1;
+  writeSeamState(job);
+  try {
+    await runSeamStage(job, "first", 2, 55);
+    if (job.cancelRequested) throw seamError("cancelled", 409);
+    await runSeamStage(job, "continue", 56, 94);
+    if (job.cancelRequested) throw seamError("cancelled", 409);
+    await runSeamStage(job, "decode", 95, 99);
+    const base = fs.statSync(job.baseFile); const continued = fs.statSync(job.continuedFile); const video = fs.statSync(job.outputFile);
+    if (!video.size) throw seamError("解码阶段结束但成片为空", 500);
+    job.output = {
+      video: { file: "final.mp4", mime: "video/mp4", bytes: video.size, sha256: sha256(fs.readFileSync(job.outputFile)), url: `/api/seam/jobs/${job.id}/video` },
+      baseLatent: { file: "base.safetensors", bytes: base.size, sha256: sha256(fs.readFileSync(job.baseFile)) },
+      continuedLatent: { file: "continued.safetensors", bytes: continued.size, sha256: sha256(fs.readFileSync(job.continuedFile)) },
+    };
+    finishSeam(job, "completed", null);
+  } catch (error) {
+    if (job.cancelRequested || error?.message === "cancelled") finishSeam(job, "cancelled", null);
+    else finishSeam(job, "failed", String(error?.message ?? error));
+  } finally {
+    job.child = null; activeSeam = null; runNext();
+  }
+}
+function cancelSeamJob(job) {
+  if (job.status === "queued") {
+    job.cancelRequested = true; job.status = "cancelled"; job.phase = "cancelled"; job.completedAt = Date.now(); writeSeamState(job);
+    return;
+  }
+  if (job.status !== "running") return;
+  job.cancelRequested = true; job.status = "cancelling"; writeSeamState(job);
+  const child = job.child;
+  if (child) {
+    try { child.kill("SIGTERM"); } catch {}
+    job.killTimer = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 3000);
+    job.killTimer.unref?.();
+  }
+}
+function seamServiceStatus() {
+  const readiness = seamReadiness();
+  return { ok: true, version: SEAM_SERVICE_VERSION, implementation: "tela-seam-service", recipe: { ...SEAM_RECIPE, quantText: textQuant, spark }, ...readiness, busy: !!activeSeam || !!active || queue.length > 0, activePhase: activeSeam?.phase ?? null };
+}
 
 function publicJob(job) {
   const now = Date.now();
@@ -401,7 +644,7 @@ function createJob(validated) {
 }
 
 function runNext() {
-  if (active || stopping) return;
+  if (active || activeSeam || stopping) return;
   const job = queue.shift();
   if (!job) return;
   active = job;
@@ -490,6 +733,13 @@ function shutdown() {
   if (stopping) return;
   stopping = true;
   for (const job of queue.splice(0)) cancelQueued(job, "bridge-shutdown");
+  if (activeSeam) {
+    const job = activeSeam;
+    job.cancelRequested = true; job.status = "cancelled"; job.phase = "cancelled"; job.completedAt = Date.now(); job.error = null;
+    writeSeamState(job);
+    try { job.child?.kill("SIGTERM"); } catch {}
+    setTimeout(() => { try { job.child?.kill("SIGKILL"); } catch {} }, 3000).unref?.();
+  }
   try { server.close(); } catch {}
   if (active?.child) {
     const child = active.child;
@@ -522,8 +772,68 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || "/", "http://127.0.0.1");
     const pathname = url.pathname;
+    if (pathname.startsWith("/api/seam")) {
+      const origin = seamOriginAllowed(req.headers.origin);
+      if (origin === null) return sendJson(res, 403, { error: { message: "不接受该网页来源访问本地续拍服务" } });
+      if (req.method === "OPTIONS") {
+        res.writeHead(204, { "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "GET,POST,OPTIONS", "Access-Control-Allow-Headers": "content-type,x-tela-seam-client", "Access-Control-Max-Age": "600", Vary: "Origin" });
+        res.end(); return;
+      }
+      try {
+        if (req.method === "GET" && pathname === "/api/seam/status") return sendSeamJson(origin, res, 200, seamServiceStatus());
+        if (req.method === "POST" && pathname === "/api/seam/jobs") {
+          const raw = await readBody(req, 64 * 1024);
+          let request;
+          try { request = JSON.parse(raw.toString("utf8")); } catch { throw seamError("续拍请求不是有效 JSON"); }
+          const validated = validateSeamRequest(request);
+          if (active || activeSeam || queue.length) throw seamError("当前有视频任务正在运行或排队，请等待结束后再提交续拍。", 409);
+          const job = createSeamJob(validated);
+          seamJobs.set(job.id, job);
+          log(`seam ${job.id} accepted recipe=${job.recipeId} seedA=${job.seedA} seedB=${job.seedB}`);
+          void runSeam(job);
+          return sendSeamJson(origin, res, 202, seamJobState(job));
+        }
+        if (pathname.startsWith("/api/seam/jobs/")) {
+          const parts = pathname.slice("/api/seam/jobs/".length).split("/");
+          let id;
+          try { id = decodeURIComponent(parts[0] || ""); } catch { throw seamError("续拍任务编号无效"); }
+          const job = seamJobs.get(id);
+          if (!job) return sendSeamJson(origin, res, 404, { error: { message: "未找到续拍任务；服务重启后需要重新提交任务" } });
+          if (req.method === "GET" && parts.length === 1) return sendSeamJson(origin, res, 200, seamJobState(job));
+          if (req.method === "POST" && parts.length === 2 && parts[1] === "cancel") {
+            cancelSeamJob(job);
+            return sendSeamJson(origin, res, 200, seamJobState(job));
+          }
+          if (req.method === "GET" && parts.length === 2 && parts[1] === "manifest") return sendSeamJson(origin, res, 200, seamManifest(job));
+          if (req.method === "GET" && parts.length === 2 && parts[1] === "video") {
+            if (job.status !== "completed") return sendSeamJson(origin, res, 409, { error: { message: "续拍成片尚未完成" } });
+            let stat;
+            try { stat = fs.statSync(job.outputFile); } catch { return sendSeamJson(origin, res, 404, { error: { message: "续拍成片文件不存在" } }); }
+            const commonHeaders = { "Content-Type": "video/mp4", "Accept-Ranges": "bytes", "Cache-Control": "no-store", "Access-Control-Allow-Origin": origin, Vary: "Origin" };
+            const range = req.headers.range;
+            if (range) {
+              const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+              if (match && match[1]) {
+                const start = Number(match[1]);
+                const end = match[2] ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
+                if (start <= end && start < stat.size) {
+                  res.writeHead(206, { ...commonHeaders, "Content-Length": end - start + 1, "Content-Range": `bytes ${start}-${end}/${stat.size}` });
+                  return fs.createReadStream(job.outputFile, { start, end }).pipe(res);
+                }
+              }
+            }
+            res.writeHead(200, { ...commonHeaders, "Content-Length": stat.size });
+            return fs.createReadStream(job.outputFile).pipe(res);
+          }
+        }
+        return sendSeamJson(origin, res, 404, { error: { message: "续拍接口不存在" } });
+      } catch (error) {
+        log(`seam request error: ${error?.stack ?? error}`);
+        return sendSeamJson(origin, res, error?.status || 500, { error: { message: String(error?.message ?? error) } });
+      }
+    }
     if (req.method === "GET" && pathname === "/health") {
-      return sendJson(res, 200, { ok: true, ready: true, status: "ok", version: BRIDGE_VERSION, implementation: "tela-cli-bridge", protocolVersion: PROTOCOL_VERSION, telaVersion, jobs_in_progress: active ? 1 : 0, jobs_queued: queue.length, jobs_total: jobs.size, vram_loaded: false });
+      return sendJson(res, 200, { ok: true, ready: true, status: "ok", version: BRIDGE_VERSION, implementation: "tela-cli-bridge", protocolVersion: PROTOCOL_VERSION, telaVersion, jobs_in_progress: active ? 1 : 0, jobs_queued: queue.length, jobs_total: jobs.size, seamVersion: SEAM_SERVICE_VERSION, seam_in_progress: activeSeam ? 1 : 0, seam_jobs_total: seamJobs.size, vram_loaded: false });
     }
     if (req.method === "GET" && pathname === "/readyz") return sendJson(res, 200, { ready: true });
     if (req.method === "POST" && pathname === "/__bridge/shutdown") { sendJson(res, 200, { stopping: true }); setImmediate(shutdown); return; }

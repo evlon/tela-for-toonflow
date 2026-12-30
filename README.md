@@ -30,7 +30,7 @@ English overview: **Tela for Toonflow** is a community tool plugin plus canvas n
 
 - Windows 11 + Toonflow 桌面端（2026-12-27 版本）。
 - Tela v0.6.1、RTX 5060 Ti 16GB。Tela 本体和模型是独立安装的，不随插件分发。
-- 实测配置：工具插件本地兼容桥调用官方 `tela.exe render`；FL2VA INT8 DiT 或 Ref2VA INT8 DiT；NVFP4-AWQ 文本编码器 `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`；INT8 视频 VAE + FP32 音频 VAE；Spark 开启。v1.3.1 回填了两种模型的真实生成记录；v1.4.0 增加工具侧和画布侧的模型下载管理，不改变已有生成桥与供应商协议。v1.4.1 只更新画布节点 v1.0.2，把面板加宽到 460 像素并让标签与页脚换行。公开发布版 v1.4.2 和节点 v1.0.3 整理了作者信息、默认路径说明和公开文档，没有改动运行逻辑。1.5.0-dev.2 新增共享配方注册表和类型化桥任务协议；1.5.0-dev.3 让状态和节点显示配方级依赖是否校验通过；1.5.0-dev.5 增加 Singularity V3 独立可选底座、HF-Mirror 下载源与热重启，并修复类型化桥的 knots 数组、参考图片传递和 V3 无 LoRA 参数。1.5.0-dev.6 把桥协议升级到 v2，让 Pika6 接受参考视频与独立音频；V3 与旧输入范围不受影响。1.5.0-dev.7 增加可选的 AnyFlow2 四步 Ref2VA 配方和模型中心条目，桥协议仍为 v2，原有四条输入的默认行为不变。1.5.0-dev.8 修正内嵌模型服务版本为 1.2.1，并在中继不能启动模型中心时显示本地路径，不用外部浏览器替代 Toonflow 节点。1.5.0-dev.9 让供应商在发任务前按各配方的实际时长、清晰度和画幅范围拒绝越界请求，并让模型管理工具的先决校验不再触发后台启动。下面的公开记录是已发布的 1.3.x 数据；开发版真机回归、V3、参考媒体与 AnyFlow2 样片见 [验证记录](docs/verification.md)。
+- 实测配置：工具插件本地兼容桥调用官方 `tela.exe render`；FL2VA INT8 DiT 或 Ref2VA INT8 DiT；NVFP4-AWQ 文本编码器 `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`；INT8 视频 VAE + FP32 音频 VAE；Spark 开启。v1.3.1 回填了两种模型的真实生成记录；v1.4.0 增加工具侧和画布侧的模型下载管理，不改变已有生成桥与供应商协议。v1.4.1 只更新画布节点 v1.0.2，把面板加宽到 460 像素并让标签与页脚换行。公开发布版 v1.4.2 和节点 v1.0.3 整理了作者信息、默认路径说明和公开文档，没有改动运行逻辑。1.5.0-dev.2 新增共享配方注册表和类型化桥任务协议；1.5.0-dev.3 让状态和节点显示配方级依赖是否校验通过；1.5.0-dev.5 增加 Singularity V3 独立可选底座、HF-Mirror 下载源与热重启，并修复类型化桥的 knots 数组、参考图片传递和 V3 无 LoRA 参数。1.5.0-dev.6 把桥协议升级到 v2，让 Pika6 接受参考视频与独立音频；V3 与旧输入范围不受影响。1.5.0-dev.7 增加可选的 AnyFlow2 四步 Ref2VA 配方和模型中心条目，桥协议仍为 v2，原有四条输入的默认行为不变。1.5.0-dev.8 修正内嵌模型服务版本为 1.2.1，并在中继不能启动模型中心时显示本地路径，不用外部浏览器替代 Toonflow 节点。1.5.0-dev.9 让供应商在发任务前按各配方的实际时长、清晰度和画幅范围拒绝越界请求，并让模型管理工具的先决校验不再触发后台启动。1.5.0-dev.10 在本地桥加入固定配方的潜空间续拍接口，配套新增「Tela 接缝续拍」原生节点；单个固定链已在隔离 Toonflow 桌面端跑通，成功与取消保留旧成片都经过实机检查。下面的公开记录是已发布的 1.3.x 数据；开发版真机回归、V3、参考媒体、AnyFlow2 与接缝续拍见 [验证记录](docs/verification.md)和[接缝续拍实测](docs/seam-runtime.md)。
 - **FL2VA Turbo8：** `minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors` 用 `:1.0:fold`；Euler、CFG 1.0、8 步、shift 6/3、9 点 LightX2V LightTransfer knots。2026-12-28 经 Toonflow 视频节点真实生成成功：480p、16:9、4 秒，成片 864×480、24 fps、107 帧、4.458 秒，H.264 视频与 AAC 立体声音频。桥记录任务总耗时 68.1 秒；本次新进程冷加载 20.0 秒，CLI 渲染 67.7 秒，其中 DiT 35.4 秒、文本编码 5.2 秒、VAE 解码 4.6 秒、其余约 22.5 秒，峰值显存 13.41 GiB。旧版 `tela serve` 已加载且命中缓存时曾测得单条 157.3 秒；两套耗时口径不同，不直接当作同一基线的加速比。视频专用 Turbo LoRA 搭配原生音频、CFG 1.0 时 CLI 会提示音频可能欠佳；本条保留音轨且能播放，音频质量未做正式评测。
 - **Ref2VA Pika6：** `pika_h3_flex_ref2va_v1_bf16.safetensors` 用 `:1.0:fold`，适配 INT8 底座的融合计算；LCM、CFG 1.0、6 步、shift 12/3、Pika 7 点 knots `1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0`。2026-12-28 经 Toonflow 视频节点真实生成两次成功。第二次用 2 张参考图，480p、16:9、4 秒，成片 864×480、24 fps、107 帧、4.458 秒，H.264 视频与 AAC 立体声音频。官方 CLI 任务从启动到完成 65.1 秒，其中渲染 64.6 秒，模型冷加载就绪 8.7 秒，新提示词文本编码约 6 秒，日志显存峰值 13.43 GiB。第一次 57.0 秒是因为同一提示词命中缓存，不代表每条都这么快。以上是 RTX 5060 Ti 16GB 的单条样片，不是对所有提示词的性能承诺。
 - **Ref2VA Singularity V3：** `Minimax-h3_Singularity_ref2va_v3_pruned_int8.safetensors` 是独立可选的原生底座，不加载 LoRA；Euler、CFG 1.0、25 步、shift 6/3，Tela 默认时间步调度，不加 knots。2026-12-28 经 Toonflow 视频节点以 `h3Ref2vaSingularityV3` 真实生成：2 张参考图、480p、16:9、4 秒，成片 864×480、24 fps、107 帧、4.458 秒，H.264 视频与 AAC 32 kHz 立体声音频。桥记录总耗时 188.4 秒，其中采样 172.5 秒、VAE 解码 4.9 秒，渲染合计 187.7 秒。成片音轨可解码且未削波，平均电平约 −44.2 dBFS、峰值约 −16.4 dBFS；没有做人类听感评审。以上是 RTX 5060 Ti 16GB 的单条样片，不是对所有提示词的性能承诺。
@@ -73,17 +73,19 @@ English overview: **Tela for Toonflow** is a community tool plugin plus canvas n
 | `build/telaForToonflow.tool.js` | 可安装的工具插件产物 |
 | `telaModelCenter/` | 独立的画布节点插件，含 Vue 源码、元数据和产物 |
 | `telaStudio/` | 独立的「Tela 成片」原生节点，含 Vue 源码、元数据、预构建产物和验收截图 |
+| `telaSeam/` | 独立的「Tela 接缝续拍」原生节点，含 Vue 源码、元数据、预构建产物和节点说明 |
 | `docs/verification.md` | 本机实测、视觉验收、边界和未测范围 |
 | `docs/toonflow-native-studio-adr.md` | Tela Studio 作为 Toonflow 原生成片节点的方向、MVP 边界与验收 |
 | `docs/seam-design.md` | 潜空间续拍的分期设计、能力边界与 Toonflow 接入方式 |
 | `docs/seam-stage0.md` | 公开版 Tela 0.6.1 的真机续拍、连续解码与取消边界 |
+| `docs/seam-runtime.md` | 工具桥续拍接口、原生节点真机验收、取消修复与当前边界 |
 | `LICENSE` | 本仓库原创代码的 MIT 许可证 |
 
 ## 安装与使用
 
 ### 方式 A：使用预构建产物
 
-在 Toonflow 的插件/工具安装入口选择 `build/telaForToonflow.tool.js` 安装并启用；也支持通过 Agent 的开发工具安装 `.tool.js`。安装完成后点击插件的设置按钮检查路径。要使用模型中心，再安装 `telaModelCenter/build/telaModelCenter.umd.js`。要使用成片节点，另安装 `telaStudio/build/telaStudio.umd.js`；成片节点不需要 Tela 或模型权重。
+在 Toonflow 的插件/工具安装入口选择 `build/telaForToonflow.tool.js` 安装并启用；也支持通过 Agent 的开发工具安装 `.tool.js`。安装完成后点击插件的设置按钮检查路径。要使用模型中心，再安装 `telaModelCenter/build/telaModelCenter.umd.js`。要使用成片节点，另安装 `telaStudio/build/telaStudio.umd.js`；成片节点不需要 Tela 或模型权重。要试制潜空间续拍，更新到工具 `1.5.0-dev.10` 或更新版，并另安装 `telaSeam/build/telaSeam.umd.js`。原生节点依赖本机桥和 Tela，必须先让 Tela 助手启动桥。
 
 ### 方式 B：让 Toonflow 的 Agent 现场开发构建
 
@@ -198,7 +200,22 @@ Pika6 的完整输入是至少 1 张、最多 16 张参考图片，另可接 1 �
 
 0.1.20 修复了画布节点面板的“采集所选”错误。旧版本把点击事件传进本应接收有序 ID 数组的函数，导致节点显示 `object is not iterable`。隔离工程中已实际采集两段视频，刷新后工程和冻结来源仍在；新版也已安装回原 Toonflow 并恢复原工程界面。采集未修改源视频，没有新增 AI 调用或导出回归结论，详见[验证记录](docs/verification.md)。
 
-潜空间续拍的设计与阶段 0 真机证据单独记录在[接缝设计](docs/seam-design.md)和[阶段 0 验收](docs/seam-stage0.md)。公开版 Tela 0.6.1 已验证前接潜空间、连续解码和中断取消边界；Toonflow 接缝节点与协调器尚未实现。
+## Tela 接缝续拍节点
+
+工具插件 `1.5.0-dev.10` 在本地兼容桥加入接缝接口，配套的独立节点「Tela 接缝续拍」`1.0.0` 已实现第一条窄链。它不是整个 Director 的替代品，也不改变「Tela 成片」的定位。现有 Studio 继续负责剪辑和导出已完成素材；接缝续拍只处理从潜空间继续生成的关系。
+
+### 安装与使用
+
+1. 更新工具插件到 `1.5.0-dev.10` 或更新版，确认 Tela 助手能启动本地桥。在 Toonflow 的节点插件安装入口选择 `telaSeam/build/telaSeam.umd.js`，再在画布添加「Tela 接缝续拍」。节点源码、安装、资源和流式进度见 [Tela 接缝续拍说明](telaSeam/readme.md)。
+2. 确认本机有 FL2VA INT8 底座、Turbo8 LoRA、可用文本编码器、音视频 VAE 和 FFmpeg。状态接口会在提交前报告缺失文件。
+3. 填入前段提示词与续拍提示词，可按需要改两个种子，点击「开始续拍试制」。节点显示当前阶段与进度，完成后预览保存到当前项目的 56 帧成片，并可从视频端口交给下游。
+4. 点击「取消本次续拍」只停止当前任务，上次成功成片与其预览保持不变。服务重启不会自动恢复未完成任务。
+
+### 已验收边界
+
+2026-12-30 在 Windows 11、RTX 5060 Ti 16GB、公开版 Tela 0.6.1 上，用隔离 Toonflow 桌面端实际从节点提交并完成固定链：前段 39 帧、续段 56 帧、一次连续解码成 864×480、24 fps、2.33 秒带音轨 MP4。任务从提交到完成 109.665 秒；前段引擎耗时 58.94 秒，续段 42.74 秒，连续解码 5.46 秒。日志确认 `extend count=1` 与 `frames=56 segments=2 audio=yes`。两份潜空间和最终成片的哈希、取消保留旧成片、刷新持久化及测试缺口见[接缝续拍实测](docs/seam-runtime.md)。
+
+目前只支持 `tela-seam-fl2va-turbo8-v1` 这一套固定配方：39 帧前接、56 帧续段、两个提示词与两个种子。不开放任意时长、任意重叠帧、重拍分支、自动恢复、音频注入、换模型或额外 CLI 参数。Turbo8 原生音频的听感与质量边界仍沿用[阶段 0](docs/seam-stage0.md)的警告；续拍成片尚不能当作整套影视生成或高可信配乐。更宽的路线与条件见[接缝设计](docs/seam-design.md)。
 
 ## 任务协议与运行清单
 

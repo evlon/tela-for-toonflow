@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0-dev.10 与 Tela 接缝续拍 1.0.0 — 2026-12-30
+
+- Add a bounded latent-continuation service to the local tool bridge. The only recipe is `tela-seam-fl2va-turbo8-v1`: FL2VA generates a 39-frame base latent, continues from its tail for 56 frames, then decodes both latents once into a 56-frame, 24 fps, 864×480 MP4 with Tela audio. Requests accept only the recipe, two prompts and two seeds. Unknown fields, missing model inputs and unsupported values fail before generation. Seam jobs share the bridge's serialized generation slot and reject submission while another task is active or queued.
+- Add the independent native Toonflow node 「Tela 接缝续拍」. It exposes the two prompts and seeds, reports real phases, saves the final MP4 into the current project and publishes it to its video output port. It does not expose command-line flags, model selection, arbitrary frame counts or audio injection.
+- Preserve the last successful video preview when a running job is cancelled. Earlier builds cleared `videoPath` on cancellation although the old file remained. The fix was verified in the installed node after interrupting the first generation phase: the previous project record, file and preview survived a refresh while the job record reported cancellation.
+- Verified one full native-node run on RTX 5060 Ti 16GB with Windows 11 and Tela 0.6.1. The job completed in 109.665 seconds, including 58.94 seconds for the base, 42.74 seconds for continuation and 5.46 seconds for one continuous decode. Logs reported `extend count=1` and `frames=56 segments=2 audio=yes`; the final MP4 is 705,981 bytes with SHA-256 `6bf27f9920ad9767ceafc4cb793c3d1433cf2f60cf568c09923795eb8fd97c28`. This is a structure and integration result, not a quality claim for the generated audio or every Director workflow. See `docs/seam-runtime.md` for acceptance evidence and limits.
+
 ## Tela Studio 0.1.20 — 2026-12-29
 
 - Fix the “采集所选” button in the canvas-node panel. A direct click handler passed the click event as the ordered-ID list, so collection failed before freezing any source with “object is not iterable”. The button now calls the collection action with no arguments; manual collection keeps the selected candidate order, and AI proposal collection still passes its explicit ordered IDs. No model, project data or export behavior changed.

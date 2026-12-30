@@ -1,0 +1,9 @@
+{
+  "type": "node",
+  "name": "telaSeam",
+  "displayName": "Tela 接缝续拍",
+  "author": "evlon",
+  "github": "https://github.com/evlon/tela-for-toonflow",
+  "description": "把前段画面的潜空间交给下一段，生成 56 帧、24 fps 的续拍成片；保存到当前项目并输出可连接的视频。",
+  "prompt": "「Tela 接缝续拍」是固定配方的 FL2VA Turbo8 潜空间续拍试制节点，不是整段影视生成器。节点提供两段提示词、种子、进度和取消按钮，成片保存到当前项目并通过视频端口交给下游。先让 Tela 助手调用 telaStart 启动本地桥，再打开节点操作。"
+}

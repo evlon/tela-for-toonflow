@@ -1,0 +1,7 @@
+{
+  "name": "telaSeam",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Native Toonflow node for continuing a short FL2VA latent with a bounded Tela Seam recipe."
+}
